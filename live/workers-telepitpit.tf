@@ -9,8 +9,8 @@
 # tu.pitonnes.ca/mcp (mcp.js, mcp-outils.js) : il appelle le MÊME code de calcul que les
 # pages (imc-calcul.js). C'est la seule route qui reçoit des POST ; la CSP des pages ne change pas.
 #
-# La zone n'avait AUCUN enregistrement à l'apex (seulement le routeur, aws
-# et dns.aws) : le domaine personnalisé crée lui-même
+# La zone n'avait AUCUN enregistrement à l'apex (seulement le routeur et aws ;
+# dns.aws retiré le 2026-12-21) : le domaine personnalisé crée lui-même
 # l'enregistrement et le certificat de l'apex, sans toucher aux autres noms.
 # Aucune application Access ne couvre tu.pitonnes.ca : la page est publique.
 #

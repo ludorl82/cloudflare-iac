@@ -1,16 +1,7 @@
-# telepitpit.com DNS — imported from live 2026-07-26 (6 records).
+# telepitpit.com DNS — imported from live 2026-07-26 (6 records; dns.aws removed 2026-12-21).
 # Drafted with -generate-config-out and cleaned (null attrs, default settings
 # blocks and empty tags stripped); resource names carry the record-id prefix
 # the import blocks reference.
-
-resource "cloudflare_dns_record" "dns_aws_telepitpit_com_a_6244ff" {
-  content = var.aws_node_ip
-  name    = "dns.aws.telepitpit.com"
-  proxied = false
-  ttl     = 3600
-  type    = "A"
-  zone_id = "4b6b5a6af41240b851320e995065a299"
-}
 
 resource "cloudflare_dns_record" "aws_telepitpit_com_a_4bba40" {
   content = var.aws_node_ip
