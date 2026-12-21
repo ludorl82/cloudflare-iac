@@ -101,6 +101,16 @@
       "to": "tunnel:k3s"
     },
     {
+      "from": "dns:router.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:router.tptpt.net",
+      "kind": "routes-to",
+      "to": "external:router"
+    },
+    {
       "from": "access:unifi_network_application",
       "kind": "protects",
       "to": "dns:unifi.tptpt.net"
@@ -345,6 +355,26 @@
         "origin": "https://traefik.kube-system.svc.cluster.local:443"
       },
       "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:router.tptpt.net",
+      "kind": "dns",
+      "label": "router.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://172.16.10.254:443"
+      },
+      "source": "live/terraform.tfvars.example"
+    },
+    {
+      "id": "external:router",
+      "kind": "external",
+      "label": "router",
+      "layer": "external",
+      "meta": {
+        "origin": "https://172.16.10.254:443"
+      },
+      "source": "live/terraform.tfvars.example"
     },
     {
       "id": "access:unifi_network_application",

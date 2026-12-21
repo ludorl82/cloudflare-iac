@@ -63,7 +63,23 @@ pairs = re.findall(r'hostname\s*=\s*"([^"]+)"(.*?)service\s*=\s*"([^"]+)"',
                    tunnels, re.S)
 if len(pairs) < 5:
     die(f"only {len(pairs)} tunnel ingress rules parsed — parser broken?")
-for host, between, service in pairs:
+# The rules of var.private_tunnel_ingress are not in this repository (the
+# router's hostname is private), but the router is part of the picture: it is
+# drawn from the example values, under the alias they give it (`router`),
+# with the LAN origin, which is not private. Same node the diagram has always
+# had; the real hostname never appears.
+example = read("live/terraform.tfvars.example")
+m = re.search(r'^private_tunnel_ingress\s*=\s*\[(.*?)^\]', example, re.M | re.S)
+if not m:
+    die("no private_tunnel_ingress in live/terraform.tfvars.example")
+# origin_request sits between hostname and service here, in either order
+example_pairs = [(h, "", sv) for h, sv in re.findall(
+    r'hostname\s*=\s*"([^"]+)"\s*service\s*=\s*"([^"]+)"', m.group(1))]
+if not example_pairs:
+    die("private_tunnel_ingress in the example parsed to nothing — parser broken?")
+sources = {h: "live/terraform.tfvars.example" for h, _, _ in example_pairs}
+for host, between, service in pairs + example_pairs:
+    src = sources.get(host, "live/tunnels.tf")
     # a PATH rule splits one hostname already listed by its catch-all rule
     # (ollama.tptpt.net /v1/embeddings -> bge-m3 on vega, 2026-12-10): it adds
     # no public name, and letting it through would duplicate the edge and pin
@@ -72,7 +88,7 @@ for host, between, service in pairs:
         continue
     did = f"dns:{host}"
     add_node({"id": did, "kind": "dns", "label": host, "layer": "edge",
-              "source": "live/tunnels.tf", "meta": {"origin": service}})
+              "source": src, "meta": {"origin": service}})
     edges.append({"from": did, "to": tid, "kind": "routes-to"})
     # an origin that is NOT an in-cluster Service is hors-IaC hardware the
     # tunnel merely reaches (the router's UI, the Home Assistant box...) —
@@ -85,7 +101,7 @@ for host, between, service in pairs:
         name = host.split(".")[0]
         add_node({"id": f"external:{name}", "kind": "external",
                   "label": name, "layer": "external",
-                  "source": "live/tunnels.tf",
+                  "source": src,
                   "meta": {"origin": service}})
         edges.append({"from": did, "to": f"external:{name}",
                       "kind": "routes-to"})
