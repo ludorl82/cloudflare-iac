@@ -1,0 +1,21 @@
+# Shape of the private values. Not loaded automatically: the real file is
+# live/private.auto.tfvars in cloudflare-iac-private, laid over this tree
+# before a plan. To try one elsewhere: tofu plan -var-file=terraform.tfvars.example
+aws_node_ip        = "192.0.2.7"
+aws_node_ipv6      = "2001:db8:100:10::7"
+home_ipv4          = "192.0.2.1/32"
+home_ipv6_prefix   = "2001:db8:50::/56"
+owner_email        = "owner@example.com"
+dmarc_report_email = "dmarc@example.com"
+
+private_tunnel_hosts = ["router"]
+private_tunnel_ingress = [
+  {
+    hostname = "router.tptpt.net"
+    service  = "https://172.16.10.254:443"
+    origin_request = {
+      no_tls_verify      = true
+      origin_server_name = "router.tptpt.net"
+    }
+  },
+]

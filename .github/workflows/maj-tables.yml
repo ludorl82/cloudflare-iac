@@ -1,0 +1,140 @@
+# Mise à jour annuelle des tables de tu.pitonnes.ca : paliers d'impôt, droits de mutation, CELI, frais de garde,
+# loyer, RQAP, assurance-emploi, maison neuve, vacances et jours fériés et règles du prêt hypothécaire et délais d'un bail (janvier), allocations pour enfants (juillet) et tarif D d'Hydro-Québec (1er avril). Déclenchée par Cronicle (voir live/workers/telepitpit/maj/README.md), JAMAIS par un cron ici :
+# même politique que le drift (Cronicle déclenche, GitHub travaille, `gh run watch --exit-status` rend le
+# rouge significatif).
+#
+# Ce que le job fait, dans l'ordre : lit les sources (jeu de données ouvert + documents officiels de l'ARC,
+# de Finances Québec et d'Hydro-Québec), recoupe chaque chiffre, écrit les nouvelles tables SI ET SEULEMENT SI
+# tous les contrôles passent, exécute tous les tests, publie sur master. Le déploiement ne se fait pas ici :
+# cloudflare-iac-private suit ce dépôt par une épingle, et son apply.yml part quand l'épingle avance (quelques
+# minutes). Au moindre écart suspect ou à la moindre source illisible : RIEN n'est changé, le job est
+# rouge, et un message d'alerte (ntfy) est préparé dans l'artefact « rapport-maj-tables ».
+#
+# `appliquer: false` (défaut quand on le lance à la main) = essai à blanc : le rapport seulement.
+#
+# Pas de PR : le job écrit directement sur master avec le GITHUB_TOKEN, après avoir lui-même exécuté tous
+# les tests. Le commit et le résumé du job gardent la trace complète. Les quatre tests qui lisent maj/fixtures/
+# (des copies de documents officiels, gardées dans le dépôt privé) sont sautés ici. L'apply du dépôt privé fait
+# son propre plan frais, avec sa barrière contre les destructions.
+name: maj-tables
+
+on:
+  workflow_dispatch:
+    inputs:
+      table:
+        description: "Quelle table"
+        type: choice
+        options: [tous, impots, electricite, bienvenue, celi, garde, tal, rqap, ae, enfants, maison, vacances, emprunt, bail]
+        default: tous
+      appliquer:
+        description: "Écrire, publier et déployer (false = essai à blanc : rapport seulement)"
+        type: boolean
+        default: false
+      annee:
+        description: "Année visée (vide = l'année en cours)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: maj-tables
+  cancel-in-progress: false
+
+jobs:
+  maj:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TABLE: ${{ inputs.table }}
+      APPLIQUER: ${{ inputs.appliquer }}
+      ANNEE: ${{ inputs.annee }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Dépendances des PDF (certains PDF officiels sont chiffrés en AES)
+        run: python3 -m pip install --quiet pypdf cryptography
+
+      - name: Lire, recouper, écrire
+        id: maj
+        run: |
+          set +e
+          mkdir -p rapport
+          tables="impots electricite bienvenue celi garde tal rqap ae enfants maison vacances emprunt bail"; [ "$TABLE" != "tous" ] && tables="$TABLE"
+          pire=0
+          for t in $tables; do
+            args=("--rapport=rapport/$t.json")
+            [ -n "$ANNEE" ] && args+=("--annee=$ANNEE")
+            [ "$APPLIQUER" = "true" ] && args+=(--ecrire)
+            node live/workers/telepitpit/maj/maj.mjs "$t" "${args[@]}" >"rapport/$t.log" 2>&1
+            rc=$?
+            echo "$t : code $rc"
+            [ "$rc" -gt "$pire" ] && pire=$rc
+            # un code 1 sans rapport (plantage) doit quand même produire un rapport lisible
+            [ -s "rapport/$t.json" ] || printf '{"table":"%s","annee":0,"jour":"","resultat":"erreur","raisons":["le programme a planté : voir rapport/%s.log"],"avertissements":[],"recoupes":[],"nonRecoupes":[],"diff":[],"erreurs":[]}\n' "$t" "$t" >"rapport/$t.json"
+          done
+          echo "pire=$pire" >>"$GITHUB_OUTPUT"
+          git diff --quiet -- live || echo "modifie=oui" >>"$GITHUB_OUTPUT"
+
+      - name: Dates de modification et tests (rien ne part si un test échoue)
+        id: tests
+        if: steps.maj.outputs.modifie == 'oui' && steps.maj.outputs.pire == '0'
+        run: |
+          set +e
+          node live/workers/telepitpit/lastmod.mjs
+          ok=1
+          for t in live/workers/telepitpit/test*.mjs; do
+            echo "::group::node $t"
+            node "$t" || { echo "::error::échec de $t"; ok=0; }
+            echo "::endgroup::"
+          done
+          if [ "$ok" = 1 ]; then echo "tests=ok" >>"$GITHUB_OUTPUT"; else
+            git checkout -- live && git clean -fdq -- live
+            echo "tests=echec" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Publier sur master
+        id: publier
+        if: steps.tests.outputs.tests == 'ok'
+        run: |
+          set -e
+          git config user.name "telepitpit-maj"
+          git config user.email "telepitpit-maj@users.noreply.github.com"
+          git add live
+          sujet="tu.pitonnes.ca : mise à jour automatique des tables ($(date -u +%F))"
+          node live/workers/telepitpit/maj/resume.mjs rapport --tests=ok >/dev/null
+          git commit -q -m "$sujet" -m "$(cat rapport/resume.md)" -m "Fait par le workflow maj-tables (déclenché par Cronicle), après recoupement avec les sources officielles et exécution de tous les tests."
+          for i in 1 2 3; do git push origin HEAD:master && break; git pull -q --rebase origin master; done
+          echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - name: Résumé et message d'alerte
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outputs.tests }}
+          COMMIT: ${{ steps.publier.outputs.commit }}
+        run: |
+          set +e
+          node live/workers/telepitpit/maj/resume.mjs rapport --tests="${TESTS:-non}" --commit="${COMMIT:-}" --apply=non
+          cat rapport/resume.md >>"$GITHUB_STEP_SUMMARY"
+          [ -z "$COMMIT" ] || echo "Déploiement : il suit l'épingle de cloudflare-iac-private (quelques minutes après ce commit), où apply.yml fait son plan frais." >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-maj-tables
+          path: rapport/
+          retention-days: 90
+
+      - name: Échec si refus, erreur ou tests en échec
+        if: always()
+        run: |
+          etat=$(cat rapport/etat.txt 2>/dev/null || echo erreur)
+          case "$etat" in inchange|maj) ;; *) echo "::error::mise à jour $etat : voir le résumé du job"; exit 1 ;; esac

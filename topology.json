@@ -1,0 +1,458 @@
+{
+  "edges": [
+    {
+      "from": "tunnel:k3s",
+      "kind": "routes-to",
+      "to": "cluster:k3s"
+    },
+    {
+      "from": "dns:cronicle.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:frigate.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:grafana.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:unifi.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:plex.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:kp.parola.ca",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:automatron.parola.ca",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:automatron.parola.ca",
+      "kind": "routes-to",
+      "to": "external:automatron"
+    },
+    {
+      "from": "dns:ntfy.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:kuma.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:ollama.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:ollama.tptpt.net",
+      "kind": "routes-to",
+      "to": "external:ollama"
+    },
+    {
+      "from": "dns:hockey.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:meteo.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:transport.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:articles.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:labo.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:articles.labodeludo.dev",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "dns:eveil.tptpt.net",
+      "kind": "routes-to",
+      "to": "tunnel:k3s"
+    },
+    {
+      "from": "access:unifi_network_application",
+      "kind": "protects",
+      "to": "dns:unifi.tptpt.net"
+    },
+    {
+      "from": "access:kuma_dashboard",
+      "kind": "protects",
+      "to": "dns:kuma.tptpt.net"
+    },
+    {
+      "from": "access:kuma_push",
+      "kind": "protects",
+      "to": "dns:kuma.tptpt.net"
+    },
+    {
+      "from": "access:labodeludo_dev_staging",
+      "kind": "protects",
+      "to": "dns:dev.labodeludo.dev"
+    },
+    {
+      "from": "access:grafana",
+      "kind": "protects",
+      "to": "dns:grafana.tptpt.net"
+    },
+    {
+      "from": "access:cronicle",
+      "kind": "protects",
+      "to": "dns:cronicle.tptpt.net"
+    },
+    {
+      "from": "access:frigate_nvr",
+      "kind": "protects",
+      "to": "dns:frigate.tptpt.net"
+    },
+    {
+      "from": "access:mots_eveil",
+      "kind": "protects",
+      "to": "dns:eveil.tptpt.net"
+    },
+    {
+      "from": "access:labodeludo_dev_staging_pages",
+      "kind": "protects",
+      "to": "dns:labodeludo-dev.pages.dev"
+    }
+  ],
+  "layer": "edge",
+  "nodes": [
+    {
+      "id": "tunnel:k3s",
+      "kind": "tunnel",
+      "label": "k3s",
+      "layer": "edge",
+      "meta": {},
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:cronicle.tptpt.net",
+      "kind": "dns",
+      "label": "cronicle.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://traefik.kube-system.svc.cluster.local:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:frigate.tptpt.net",
+      "kind": "dns",
+      "label": "frigate.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://traefik.kube-system.svc.cluster.local:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:grafana.tptpt.net",
+      "kind": "dns",
+      "label": "grafana.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://traefik.kube-system.svc.cluster.local:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:unifi.tptpt.net",
+      "kind": "dns",
+      "label": "unifi.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://unifi.unifi.svc.cluster.local:8443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:plex.tptpt.net",
+      "kind": "dns",
+      "label": "plex.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://traefik.kube-system.svc.cluster.local:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:kp.parola.ca",
+      "kind": "dns",
+      "label": "kp.parola.ca",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://traefik.kube-system.svc.cluster.local:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:automatron.parola.ca",
+      "kind": "dns",
+      "label": "automatron.parola.ca",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://172.16.10.34:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "external:automatron",
+      "kind": "external",
+      "label": "automatron",
+      "layer": "external",
+      "meta": {
+        "origin": "https://172.16.10.34:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:ntfy.tptpt.net",
+      "kind": "dns",
+      "label": "ntfy.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://ntfy.ntfy.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:kuma.tptpt.net",
+      "kind": "dns",
+      "label": "kuma.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://uptime-kuma.kuma.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:ollama.tptpt.net",
+      "kind": "dns",
+      "label": "ollama.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://172.16.10.129:11434"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "external:ollama",
+      "kind": "external",
+      "label": "ollama",
+      "layer": "external",
+      "meta": {
+        "origin": "http://172.16.10.129:11434"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:hockey.tptpt.net",
+      "kind": "dns",
+      "label": "hockey.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://hockey-mcp.hockey-mcp.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:meteo.tptpt.net",
+      "kind": "dns",
+      "label": "meteo.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://meteo-mcp.meteo-mcp.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:transport.tptpt.net",
+      "kind": "dns",
+      "label": "transport.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://transport-mcp.transport-mcp.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:articles.tptpt.net",
+      "kind": "dns",
+      "label": "articles.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://articles-mcp.articles-mcp.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:labo.tptpt.net",
+      "kind": "dns",
+      "label": "labo.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://labo-mcp.labo-mcp.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:articles.labodeludo.dev",
+      "kind": "dns",
+      "label": "articles.labodeludo.dev",
+      "layer": "edge",
+      "meta": {
+        "origin": "http://articles-mcp.articles-mcp.svc.cluster.local:80"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "dns:eveil.tptpt.net",
+      "kind": "dns",
+      "label": "eveil.tptpt.net",
+      "layer": "edge",
+      "meta": {
+        "origin": "https://traefik.kube-system.svc.cluster.local:443"
+      },
+      "source": "live/tunnels.tf"
+    },
+    {
+      "id": "access:unifi_network_application",
+      "kind": "access",
+      "label": "UniFi Network Application",
+      "layer": "edge",
+      "meta": {
+        "domain": "unifi.tptpt.net"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:kuma_dashboard",
+      "kind": "access",
+      "label": "Kuma dashboard",
+      "layer": "edge",
+      "meta": {
+        "domain": "kuma.tptpt.net"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:kuma_push",
+      "kind": "access",
+      "label": "Kuma push (service token)",
+      "layer": "edge",
+      "meta": {
+        "domain": "kuma.tptpt.net/api/push"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:labodeludo_dev_staging",
+      "kind": "access",
+      "label": "labodeludo.dev staging",
+      "layer": "edge",
+      "meta": {
+        "domain": "dev.labodeludo.dev"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "dns:dev.labodeludo.dev",
+      "kind": "dns",
+      "label": "dev.labodeludo.dev",
+      "layer": "edge",
+      "meta": {},
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:grafana",
+      "kind": "access",
+      "label": "Grafana",
+      "layer": "edge",
+      "meta": {
+        "domain": "grafana.tptpt.net"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:cronicle",
+      "kind": "access",
+      "label": "Cronicle",
+      "layer": "edge",
+      "meta": {
+        "domain": "cronicle.tptpt.net"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:frigate_nvr",
+      "kind": "access",
+      "label": "Frigate NVR",
+      "layer": "edge",
+      "meta": {
+        "domain": "frigate.tptpt.net"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:mots_eveil",
+      "kind": "access",
+      "label": "Mots d'\u00e9veil",
+      "layer": "edge",
+      "meta": {
+        "domain": "eveil.tptpt.net"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "access:labodeludo_dev_staging_pages",
+      "kind": "access",
+      "label": "labodeludo.dev staging (pages.dev)",
+      "layer": "edge",
+      "meta": {
+        "domain": "labodeludo-dev.pages.dev"
+      },
+      "source": "live/access-apps.tf"
+    },
+    {
+      "id": "dns:labodeludo-dev.pages.dev",
+      "kind": "dns",
+      "label": "labodeludo-dev.pages.dev",
+      "layer": "edge",
+      "meta": {},
+      "source": "live/access-apps.tf"
+    }
+  ],
+  "repo": "cloudflare-iac-public",
+  "topologyVersion": 1
+}

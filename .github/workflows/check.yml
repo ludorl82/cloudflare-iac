@@ -1,0 +1,58 @@
+# The public half of the pipeline: format, validate, the Workers' tests and
+# the generated file. No credential reaches this repository, so nothing here
+# plans or applies. A plan shows the private values, and the logs of a public
+# repository are public: plan, apply and drift run in cloudflare-iac-private,
+# which pins a commit of this repository and lays its values and its private
+# files over it.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.5
+          tofu_wrapper: false
+
+      - name: tofu fmt
+        run: tofu fmt -check -recursive -diff .
+
+      - name: tofu validate
+        working-directory: live
+        run: tofu init -backend=false -input=false >/dev/null && tofu validate -no-color
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The four test-maj*.mjs read maj/fixtures/, which is private: they skip
+      # here and run in full in cloudflare-iac-private.
+      - name: Workers' tests
+        run: |
+          status=0
+          for t in live/workers/telepitpit/test*.mjs live/workers/lyn/test.mjs live/workers/bob-chat/*.test.mjs live/workers/labodeludo-live/test.mjs; do
+            echo "::group::node $t"
+            node "$t" || { echo "::error::failed: $t"; status=1; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: topology.json is current
+        run: bash scripts/tests/topology-current-test.sh
+
+      - name: no values file
+        run: |
+          found=$(git ls-files '*.tfvars' 'live/private*')
+          [ -z "$found" ] || { echo "::error::private file in the public repository: $found"; exit 1; }
