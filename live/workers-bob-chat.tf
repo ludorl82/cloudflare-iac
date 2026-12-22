@@ -61,6 +61,16 @@ resource "cloudflare_workers_script" "bob_chat" {
         period = 60
       }
     },
+    {
+      # The OpenAI-shaped door to Bob (/api/bob/v1/chat/completions), and its
+      # kill switch. Absent or anything else = closed, and closed answers 404.
+      # "dev" = dev.labodeludo.dev only, which sits behind Access; "all" = the
+      # public site too. Opening it to the public is a decision, not a deploy:
+      # change this one word in its own pull request.
+      name = "API_OPEN"
+      type = "plain_text"
+      text = "dev"
+    },
   ]
 }
 

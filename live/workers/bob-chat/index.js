@@ -1532,12 +1532,180 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+
+/* ------------------------------------------------- the public API --- */
+
+// Bob for anything that is not the site: the same answer as the chat, spoken
+// in the request and response shape of OpenAI's chat completions, because that
+// is what every command-line client already speaks (`curl`, `llm`, `aichat`,
+// `mods`). No client of our own to maintain, nothing for a visitor to install.
+//
+// It is a second door to the SAME Bob, not a model endpoint. The persona, the
+// grounding and the retrieval are the Worker's; a client's `system` message,
+// its model name, its temperature and its token budget are all ignored. What a
+// caller controls is the conversation and nothing else.
+//
+// Closed unless API_OPEN says otherwise, so this file can ship before anyone
+// decides to announce it: unset = 404, "dev" = dev.labodeludo.dev only,
+// "all" = both hosts. Flipping the variable back is the kill switch, and it
+// leaves the site's chat untouched.
+const API_PATH = "/api/bob/v1/chat/completions";
+const API_MODELS_PATH = "/api/bob/v1/models";
+const API_MODEL = "bob";
+// The model has ONE slot, on a machine at home. The per-address limiter stops
+// one caller; this stops a thousand polite ones. Past it Bob says so in a
+// sentence instead of reaching the model, and the site's chat — which does not
+// count here — keeps answering.
+const API_PER_DAY = 300;
+const API_DEV_HOST = "dev.labodeludo.dev";
+const apiDayKey = () => `api:${new Date().toISOString().slice(0, 10)}`;
+
+function apiOpen(env, host) {
+  if (env.API_OPEN === "all") return true;
+  if (env.API_OPEN === "dev") return host === API_DEV_HOST;
+  return false;
+}
+
+/** A message's text, whether the client sent a string or content parts. */
+function apiText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((p) => p && p.type === "text" && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("\n");
+}
+
+/** The conversation, and only the conversation: user and assistant turns with
+ * text in them. `system`, `developer` and `tool` messages are dropped here,
+ * which is the whole of how a caller is kept from rewriting Bob. */
+function apiMessages(payload) {
+  const list = Array.isArray(payload?.messages) ? payload.messages : [];
+  return list
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .map((m) => ({ role: m.role, content: apiText(m.content).trim() }))
+    .filter((m) => m.content);
+}
+
+/** The reply as a client will print it: the answer, then the pages it points
+ * to as absolute addresses, since a terminal has no site to resolve them on. */
+function apiContent(reply, links, origin) {
+  const lines = (Array.isArray(links) ? links : [])
+    .filter((l) => l && typeof l.href === "string" && /^\/(?!\/)/.test(l.href))
+    .map((l) => `${origin}${l.href}`);
+  return lines.length ? `${reply}\n\n${lines.join("\n")}` : reply;
+}
+
+function apiCompletion(content, id, created) {
+  return {
+    id,
+    object: "chat.completion",
+    created,
+    model: API_MODEL,
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
+}
+
+/** `stream: true`, honoured as one chunk. Several clients ask for a stream by
+ * default; answering them with plain JSON would break them, and a real stream
+ * would hold a connection open against a model that has one slot. */
+function apiStreamBody(content, id, created) {
+  const chunk = (delta, finish_reason) =>
+    `data: ${JSON.stringify({
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model: API_MODEL,
+      choices: [{ index: 0, delta, finish_reason }],
+    })}\n\n`;
+  return chunk({ role: "assistant", content }, null) + chunk({}, "stop") + "data: [DONE]\n\n";
+}
+
+const apiError = (message, type, status, extra = {}) =>
+  new Response(JSON.stringify({ error: { message, type, param: null, code: type } }), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
+  });
+
+/** True while today's budget lasts. Read-then-write on KV is not atomic and a
+ * burst can overshoot by a few; it is a ceiling on a hobby GPU, not a bill. A
+ * KV failure lets the question through: the limiter in front still holds. */
+async function apiBudget(kv) {
+  if (!kv) return true;
+  try {
+    const key = apiDayKey();
+    const n = Number(await kv.get(key)) || 0;
+    if (n >= API_PER_DAY) return false;
+    await kv.put(key, String(n + 1), { expirationTtl: 2 * 24 * 3600 });
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function serveApi(request, env, ctx, url) {
+  if (url.pathname === API_MODELS_PATH) {
+    if (request.method !== "GET") return apiError("method not allowed", "invalid_request_error", 405);
+    return json({ object: "list", data: [{ id: API_MODEL, object: "model", created: 0, owned_by: "labodeludo.dev" }] });
+  }
+  if (request.method !== "POST") return apiError("method not allowed", "invalid_request_error", 405);
+
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return apiError("the body is not JSON", "invalid_request_error", 400);
+  }
+  const messages = apiMessages(payload);
+  if (!messages.length || messages[messages.length - 1].role !== "user") {
+    return apiError("the last message must be a user message with text", "invalid_request_error", 400);
+  }
+
+  const id = `chatcmpl-bob-${crypto.randomUUID()}`;
+  const created = Math.floor(Date.now() / 1000);
+  const respond = (content) =>
+    payload?.stream === true
+      ? new Response(apiStreamBody(content, id, created), {
+          headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" },
+        })
+      : json(apiCompletion(content, id, created));
+
+  const english = questionLanguage(messages);
+  if (!(await apiBudget(env.BOB_QUESTIONS))) {
+    return respond(english
+      ? "I've talked enough for one day. Come back tomorrow, or ask me on labodeludo.dev."
+      : "J'ai assez jasé pour aujourd'hui. Reviens demain, ou pose-moi ça sur labodeludo.dev.");
+  }
+
+  // The chat itself, unchanged, asked the way the site asks it. The address is
+  // handed over rather than re-read so the limiter counts the real caller, and
+  // nothing of the client's headers travels: an `Authorization: Bearer …` is
+  // how these tools say hello, not something to compare against a secret.
+  const inner = new Request(new URL("/api/bob/chat", url), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ messages }),
+  });
+  const res = await serveChat(inner, env, ctx, {
+    viaApi: true,
+    ip: request.headers.get("cf-connecting-ip") ?? "anon",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 429) {
+    return apiError(data.reply || "rate limited", "rate_limit_exceeded", 429, { "retry-after": "60" });
+  }
+  if (typeof data.reply !== "string") {
+    return apiError(data.error || "no answer", "invalid_request_error", res.status === 200 ? 502 : res.status);
+  }
+  return respond(apiContent(data.reply, data.links, "https://labodeludo.dev"));
+}
 
 /* ------------------------------------------------------------------ main --- */
 
-export default {
-  async fetch(request, env, ctx) {
+async function serveChat(request, env, ctx, opts = {}) {
+  {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/bob/health") {
@@ -1545,11 +1713,13 @@ export default {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 30,
+        version: 31,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
         model: LOCAL_MODEL,
+        // "closed", "dev" or "all": whether the OpenAI-shaped door is open.
+        api: env.API_OPEN === "all" || env.API_OPEN === "dev" ? env.API_OPEN : "closed",
       });
     }
 
@@ -1597,7 +1767,7 @@ export default {
 
     // Speed bump only: this counts per Cloudflare location and the docs say
     // outright it is not an accurate accounting system.
-    const ip = request.headers.get("cf-connecting-ip") ?? "anon";
+    const ip = opts.ip ?? request.headers.get("cf-connecting-ip") ?? "anon";
     if (env.BOB_RL) {
       const { success } = await env.BOB_RL.limit({ key: ip });
       if (!success) {
@@ -1622,7 +1792,10 @@ export default {
     // check-openers.py as a real one — laundering invented text through the
     // verbatim rule that is the whole trust boundary here.
     const probe = probeToken(request, env);
-    if (env.BOB_QUESTIONS && !probe) {
+    // Nor when the question came through the API: the suggested questions are
+    // what VISITORS typed on the site, and a script could otherwise write its
+    // own onto the author page one request at a time.
+    if (env.BOB_QUESTIONS && !probe && !opts.viaApi) {
       ctx.waitUntil(recordQuestion(env.BOB_QUESTIONS, last.content));
     }
 
@@ -1733,5 +1906,17 @@ export default {
 
     // --- the safety net ----------------------------------------------------
     return json({ reply: canned(english), source: "canned", fallback: true });
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === API_PATH || url.pathname === API_MODELS_PATH) {
+      // Closed looks exactly like absent.
+      if (!apiOpen(env, url.hostname)) return json({ error: "not found" }, 404);
+      return serveApi(request, env, ctx, url);
+    }
+    return serveChat(request, env, ctx);
   },
 };
