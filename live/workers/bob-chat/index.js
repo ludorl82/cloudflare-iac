@@ -1490,7 +1490,8 @@ function languageDirective(english, strict, pointer) {
 // bounded, stripped of control characters, and labelled as something to read
 // rather than something to obey. 3000 characters is the bench table (about
 // 1500) with room for one more command; at roughly three characters a token it
-// is ~1000 tokens against a 65536 window.
+// is ~1000 tokens against a window of 196608 per slot (llama-server runs
+// `-c 393216 -np 2`, nixos-iac hosts/bob).
 const MAX_TERMINAL_CHARS = 3000;
 
 /** The terminal text of a request, cleaned and bounded; "" when there is none. */
