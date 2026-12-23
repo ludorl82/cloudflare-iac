@@ -114,11 +114,20 @@ const WRITING_MODELS = "un gros modèle infonuagique (Opus 5, Fable 5)";
 // what the 9.3 GB 14b needed — would hand the first visitor after a reboot a
 // canned quip instead of an answer.
 //
-// 20 s since 2026-12-23 (Ludo: a visitor cannot wait a minute). The long
-// ceilings above were there because the only thing behind qwen4 was a canned
-// line; there is a relief model now, and it answers in two seconds. A warm
-// call is 2 to 5 s and the slowest measured that evening was 13 s.
-const LOCAL_TIMEOUT_MS = 20_000;
+// 30 s since 2026-12-23, and it is no longer how an absent model is found:
+// see ANSWERING_MS. This is the ceiling for a model that is there and working
+// (a prompt whose cache was taken costs ~11 s to re-read, then the answer).
+const LOCAL_TIMEOUT_MS = 30_000;
+// How long a model has to say it is THERE (Ludo, 2026-12-23: no visitor waits
+// on a model that is not on the network). The request is streamed, and
+// llama-server sends its response headers the moment it accepts the request,
+// before it reads the prompt: 223 ms measured on bob with a 20 000-token
+// prompt nobody had cached, whose first word came 15 s later. So headers
+// within this delay mean "alive, working on it"; anything else — a refused
+// connection, a 502 from the tunnel, a 503 while the model loads, silence —
+// means "not available", and the next in line is asked at once: the relief
+// model after qwen4, Bob's away line after the relief model.
+const ANSWERING_MS = 3_000;
 // After qwen4 fails or times out, go straight to the relief model for this
 // long instead of making each visitor find out again. Kept in the isolate's
 // memory: it is a courtesy, not a state to coordinate, and a fresh isolate
@@ -325,7 +334,7 @@ const AWAY = {
 // path the tunnel routes to the cluster; same service token.
 const RELIEF_URL = "https://ollama.tptpt.net/relief/v1/chat/completions";
 const RELIEF_MODEL = "qwen-relief";
-const RELIEF_TIMEOUT_MS = 45_000;
+const RELIEF_TIMEOUT_MS = 20_000;
 const RELIEF = { url: RELIEF_URL, model: RELIEF_MODEL };
 
 // What Bob says, once per conversation, when the small model is the one
@@ -1810,8 +1819,52 @@ function lastTurnContent(content, { excerpts, shell, page, pageBody, english, po
   );
 }
 
-async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
-  const res = await fetch(target?.url ?? LOCAL_URL, {
+/** The text of a chat completion, streamed (SSE) or not. */
+function completionText(body) {
+  const s = String(body ?? "");
+  if (!/^\s*data:/m.test(s)) {
+    try {
+      return JSON.parse(s)?.choices?.[0]?.message?.content?.trim() ?? "";
+    } catch {
+      return "";
+    }
+  }
+  let out = "";
+  for (const line of s.split("\n")) {
+    const m = /^data:\s*(\{.*\})\s*$/.exec(line);
+    if (!m) continue;
+    try {
+      out += JSON.parse(m[1])?.choices?.[0]?.delta?.content ?? "";
+    } catch {
+      // a broken chunk costs its own words, not the answer
+    }
+  }
+  return out.trim();
+}
+
+async function askLocal(env, grounding, messages, outer, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
+  // Two clocks on one request: ANSWERING_MS until the headers, then the
+  // caller's own ceiling (`outer`) for the answer itself.
+  const c = new AbortController();
+  const stop = () => c.abort();
+  if (outer?.aborted) stop();
+  outer?.addEventListener?.("abort", stop, { once: true });
+  const signal = c.signal;
+  const answering = setTimeout(stop, ANSWERING_MS);
+  let res;
+  try {
+    res = await fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target);
+  } finally {
+    clearTimeout(answering);
+  }
+  if (!res.ok) throw new Error(`local ${res.status}`);
+  const reply = completionText(await res.text());
+  if (!reply) throw new Error("local empty");
+  return reply;
+}
+
+function fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
+  return fetch(target?.url ?? LOCAL_URL, {
     method: "POST",
     signal,
     headers: {
@@ -1821,7 +1874,9 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
     },
     body: JSON.stringify({
       model: target?.model ?? LOCAL_MODEL,
-      stream: false,
+      // Streamed for the headers, which come at once (ANSWERING_MS); the
+      // visitor still gets the answer whole.
+      stream: true,
       reasoning_effort: "none",
       max_tokens: MAX_TOKENS,
       messages: [
@@ -1856,17 +1911,12 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
       // quiet hour ~35 s.
     }),
   });
-  if (!res.ok) throw new Error(`local ${res.status}`);
-  const data = await res.json();
-  const reply = data?.choices?.[0]?.message?.content?.trim();
-  if (!reply) throw new Error("local empty");
-  return reply;
 }
 
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { localAvailable, withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { askLocal, completionText, localAvailable, withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -2047,7 +2097,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 36,
+        version: 37,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
