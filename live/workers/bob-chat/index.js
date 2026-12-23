@@ -117,7 +117,11 @@ const WRITING_MODELS = "un gros modèle infonuagique (Opus 5, Fable 5)";
 // 30 s since 2026-12-23, and it is no longer how an absent model is found:
 // see ANSWERING_MS. This is the ceiling for a model that is there and working
 // (a prompt whose cache was taken costs ~11 s to re-read, then the answer).
-const LOCAL_TIMEOUT_MS = 30_000;
+//
+// 60 s since the relief model runs only while qwen4 is away (Ludo, 2026-12-23:
+// qwen4 always answers, unless it is unloaded or down). Leaving a busy qwen4
+// at 30 s would now hand the visitor an away line, not the relief model.
+const LOCAL_TIMEOUT_MS = 60_000;
 // How long a model has to say it is THERE (Ludo, 2026-12-23: no visitor waits
 // on a model that is not on the network). Asked with a request of its own, an
 // empty one: llama-server refuses it with a 400 in 13 ms, before any slot or
@@ -130,15 +134,16 @@ const LOCAL_TIMEOUT_MS = 30_000;
 // in that time: every question that took more than 3 s to read was cut at
 // 3.1 s, and the visitor got the relief model with qwen4 in perfect health.
 const ANSWERING_MS = 3_000;
-// After qwen4 fails or times out, go straight to the relief model for this
+// After qwen4 is found absent, go straight to the relief model for this
 // long instead of making each visitor find out again. Kept in the isolate's
 // memory: it is a courtesy, not a state to coordinate, and a fresh isolate
-// simply asks qwen4 once.
+// simply asks qwen4 once. Only for an absent one: a slow answer or an error
+// says nothing about the next question, and qwen4 is asked again.
 const LOCAL_REST_MS = 60_000;
 let localRestUntil = 0;
-/** Whether qwen4 is to be asked now; `failed` records a failure. */
-function localAvailable(now = Date.now(), failed = false) {
-  if (failed) localRestUntil = now + LOCAL_REST_MS;
+/** Whether qwen4 is to be asked now; `why` records a failure (askLocal's word). */
+function localAvailable(now = Date.now(), why = "") {
+  if (why === "absent") localRestUntil = now + LOCAL_REST_MS;
   return now >= localRestUntil;
 }
 // No num_ctx any more (2026-12-10): the /v1 route has no such field and the
@@ -332,7 +337,9 @@ const AWAY = {
   ],
 };
 // The relief model: a small qwen on a cluster GPU node that is not bob
-// (k3s-iac qwen-relief/), asked when qwen4 does not answer. Same hostname, a
+// (k3s-iac qwen-relief/), asked when qwen4 does not answer. It runs only while
+// qwen4 is away (its controller, same directory), so for the first two minutes
+// of an outage nobody is there and the visitor gets an away line. Same hostname, a
 // path the tunnel routes to the cluster; same service token.
 const RELIEF_URL = "https://ollama.tptpt.net/relief/v1/chat/completions";
 const RELIEF_MODEL = "qwen-relief";
@@ -2145,7 +2152,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 38,
+        version: 39,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -2388,9 +2395,10 @@ async function serveChat(request, env, ctx, opts = {}) {
           facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
         });
       } catch (e) {
-        // qwen4 is silent or too slow: the relief model takes the next minute.
-        localAvailable(Date.now(), true);
-        if (env.BOB_QUESTIONS) ctx.waitUntil(recordRelief(env.BOB_QUESTIONS, ["absent", "slow"].includes(e?.message) ? e.message : "error").catch(() => {}));
+        // qwen4 is absent: the relief model takes the next minute.
+        const why = ["absent", "slow"].includes(e?.message) ? e.message : "error";
+        localAvailable(Date.now(), why);
+        if (env.BOB_QUESTIONS) ctx.waitUntil(recordRelief(env.BOB_QUESTIONS, why).catch(() => {}));
       } finally {
         clearTimeout(t);
       }
