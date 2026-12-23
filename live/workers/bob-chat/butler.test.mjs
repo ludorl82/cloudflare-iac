@@ -5,7 +5,7 @@
 //   node --test live/workers/bob-chat/butler.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
+import { withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
 
 const base = { corpus: "", corpusFields: "kind|slug|date|author|title|en", fleet: "", fleetGenerated: "x" };
 
@@ -109,4 +109,18 @@ test("suggestion: shaped, stored once, capped, listed", async () => {
   for (let i = 0; i < 60; i++) await storeSuggestion(kv, `suggestion numéro ${i}`, null);
   assert.equal((await listSuggestions(kv, 2)).length, 40);
   assert.equal(await storeSuggestion(kv, "une de trop pour aujourd'hui", null), false);
+});
+
+test("the relief model's answers carry Bob's disclaimer once per conversation", () => {
+  const first = (a) => a[0];
+  const out = withReliefNote("k3s roule sur cinq nœuds.", {}, false, [{ role: "user", content: "k3s ?" }], first);
+  assert.ok(out.startsWith("k3s roule sur cinq nœuds.\n\n"));
+  assert.ok(out.endsWith(RELIEF_NOTES.fr[0]));
+  // Said already in this conversation, in either language: not again.
+  const again = withReliefNote("Oui.", {}, false, [{ role: "assistant", content: `x\n\n${RELIEF_NOTES.en[1]}` }, { role: "user", content: "encore" }], first);
+  assert.equal(again, "Oui.");
+  // English, and the site's own lines when it publishes some.
+  assert.ok(withReliefNote("Yes.", {}, true, [], first).endsWith(RELIEF_NOTES.en[0]));
+  assert.ok(withReliefNote("Oui.", { reliefNotes: ["(Bob de poche.)"] }, false, [], first).endsWith("(Bob de poche.)"));
+  assert.ok(withReliefNote("Oui.", { reliefNotes: [12, ""] }, false, [], first).endsWith(RELIEF_NOTES.fr[0]));
 });

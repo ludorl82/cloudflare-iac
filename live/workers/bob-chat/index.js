@@ -23,8 +23,8 @@
 // the persona's two-or-three sentences ever need.
 const MAX_TOKENS = 500;
 // Quadrupled on 2026-12-22 with the two limits below, at Ludo's call and
-// without a bench: the window is 196608 tokens per slot now (llama-server
-// `-c 393216 -np 2`, nixos-iac hosts/bob), and these numbers were sized for
+// without a bench: the window is 163840 tokens per slot now (llama-server
+// `-c 491520 -np 3`, nixos-iac hosts/bob), and these numbers were sized for
 // 16384. What they cost is no longer room but the time to read the prompt.
 const MAX_INPUT_CHARS = 2000;
 // Six exchanges, client-held; the Worker keeps no memory of its own. Raised
@@ -304,6 +304,43 @@ const AWAY = {
     "The cards are taken, I answer with no brain for a couple of minutes. Come back in a bit for a real answer. Until then:",
   ],
 };
+// The relief model: a small qwen on a cluster GPU node that is not bob
+// (k3s-iac qwen-relief/), asked when qwen4 does not answer. Same hostname, a
+// path the tunnel routes to the cluster; same service token.
+const RELIEF_URL = "https://ollama.tptpt.net/relief/v1/chat/completions";
+const RELIEF_MODEL = "qwen-relief";
+const RELIEF_TIMEOUT_MS = 45_000;
+const RELIEF = { url: RELIEF_URL, model: RELIEF_MODEL };
+
+// What Bob says, once per conversation, when the small model is the one
+// answering (Ludo, 2026-12-22: a disclaimer, as a joke, that Bob is not all
+// there). The site may publish its own lines (reliefNotes / reliefNotesEn in
+// the grounding); these are the ones used until it does.
+const RELIEF_NOTES = {
+  fr: [
+    "(J'ai pas toute ma tête là : mon gros modèle est parti au banc d'essai, c'est son p'tit cousin qui tient le fort. Vérifie ce que je te dis.)",
+    "(Avertissement : je roule sur mon cerveau de secours, le format de poche. Les cartes sont prises. Prends mes réponses avec un grain de sel.)",
+    "(Bob en mode économie : le vrai cerveau est occupé ailleurs, il me reste le modèle de relève. Je fais de mon mieux, mais contre-vérifie.)",
+  ],
+  en: [
+    "(I am not all there right now: my big model is off at the bench and its little cousin is holding the fort. Double-check what I say.)",
+    "(Fair warning: I am running on my spare brain, the pocket-sized one. The cards are taken. Take my answers with a grain of salt.)",
+    "(Bob in economy mode: the real brain is busy elsewhere and the relief model is all I have. I do my best, but verify.)",
+  ],
+};
+function reliefPool(g, english) {
+  const own = g && (english ? g.reliefNotesEn : g.reliefNotes);
+  const lines = (Array.isArray(own) ? own : []).filter((q) => typeof q === "string" && q.trim() && q.length <= 300);
+  return lines.length ? lines : english ? RELIEF_NOTES.en : RELIEF_NOTES.fr;
+}
+/** The reply with Bob's "not all there" line under it, unless this
+ * conversation already carries one. */
+function withReliefNote(reply, g, english, messages, choose = pick) {
+  const every = [...reliefPool(g, false), ...reliefPool(g, true), ...RELIEF_NOTES.fr, ...RELIEF_NOTES.en];
+  const said = (messages ?? []).some((m) => m.role === "assistant" && every.some((n) => String(m.content).includes(n)));
+  return said ? reply : `${reply}\n\n${choose(reliefPool(g, english))}`;
+}
+
 /** "I am away" and one published line, or null when the site published none. */
 function awayQuip(g, english, choose = pick) {
   const pool = g && (english ? g.quipsEn : g.quips);
@@ -1530,8 +1567,8 @@ function languageDirective(english, strict, pointer) {
 // bounded, stripped of control characters, and labelled as something to read
 // rather than something to obey. 12000 characters is the bench table (about
 // 1500) several times over; at roughly three characters a token it
-// is ~4000 tokens against a window of 196608 per slot (llama-server runs
-// `-c 393216 -np 2`, nixos-iac hosts/bob).
+// is ~4000 tokens against a window of 163840 per slot (llama-server runs
+// `-c 491520 -np 3`, nixos-iac hosts/bob).
 const MAX_TERMINAL_CHARS = 12000;
 
 /** The terminal text of a request, cleaned and bounded; "" when there is none. */
@@ -1757,8 +1794,8 @@ function lastTurnContent(content, { excerpts, shell, page, pageBody, english, po
   );
 }
 
-async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing) {
-  const res = await fetch(LOCAL_URL, {
+async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
+  const res = await fetch(target?.url ?? LOCAL_URL, {
     method: "POST",
     signal,
     headers: {
@@ -1767,7 +1804,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
       "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET ?? "",
     },
     body: JSON.stringify({
-      model: LOCAL_MODEL,
+      model: target?.model ?? LOCAL_MODEL,
       stream: false,
       reasoning_effort: "none",
       max_tokens: MAX_TOKENS,
@@ -1813,7 +1850,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -1994,7 +2031,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 34,
+        version: 35,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -2235,9 +2272,49 @@ async function serveChat(request, env, ctx, opts = {}) {
       }
     }
 
+    // --- the relief model ----------------------------------------------------
+    //
+    // qwen4 did not answer: ask the small model in the cluster. One retry at
+    // most, for the language or for a figure it could not have read; a figure
+    // it still invents sends the visitor to the quips instead, because a joke
+    // is better than a wrong number. Every answer says, once per conversation,
+    // that Bob is not all there.
+    {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), RELIEF_TIMEOUT_MS);
+      try {
+        const readable = [buildSystem(grounding), excerpts ?? "", shell, pageBody, ...messages.map((m) => String(m.content))].join("\n");
+        const ask = (strict, closing) =>
+          askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, strict, shell, page, pageBody, closing, RELIEF);
+        let reply = await ask(false);
+        const got = languageOf(reply);
+        const wrongLanguage = Boolean(got && got !== (english ? "en" : "fr"));
+        let bad = unsupportedFigures(reply, readable);
+        if (wrongLanguage || bad.length) {
+          reply = await ask(wrongLanguage, bad.length ? figuresDirective(english, bad) : undefined);
+          bad = unsupportedFigures(reply, readable);
+        }
+        if (!bad.length) {
+          const facts = benchFacts(reply, grounding);
+          return json({
+            reply: withReliefNote(reply, grounding, english, messages),
+            source: "relief",
+            fallback: true,
+            retrieved: excerpts ? true : undefined,
+            links: extractLinks(reply, grounding),
+            facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
+          });
+        }
+      } catch {
+        // fall through to the quips
+      } finally {
+        clearTimeout(t);
+      }
+    }
+
     // --- the safety net ----------------------------------------------------
     //
-    // The model did not answer. Most evenings that is the bench: it takes the
+    // Neither model answered. Most evenings qwen4's silence is the bench: it takes the
     // cards for a run and qwen4 is stopped for the length of it. Bob says he is
     // away and tells one of his own lines, published by the site (bob-humor.ts)
     // so they are edited there, not here. No lines published: the old shrug.
