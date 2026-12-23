@@ -22,7 +22,11 @@
 // ~2.65 chars/token, so 500 is roughly 1300 characters — comfortably past what
 // the persona's two-or-three sentences ever need.
 const MAX_TOKENS = 500;
-const MAX_INPUT_CHARS = 500;
+// Quadrupled on 2026-12-22 with the two limits below, at Ludo's call and
+// without a bench: the window is 196608 tokens per slot now (llama-server
+// `-c 393216 -np 2`, nixos-iac hosts/bob), and these numbers were sized for
+// 16384. What they cost is no longer room but the time to read the prompt.
+const MAX_INPUT_CHARS = 2000;
 // Six exchanges, client-held; the Worker keeps no memory of its own. Raised
 // from three on 2026-09-11 and the ceiling is arithmetic: num_ctx was 16384
 // (65536 since 2026-10-25, history left at six on purpose), the
@@ -32,7 +36,10 @@ const MAX_INPUT_CHARS = 500;
 // which is the grounding: Bob would not fail, he would quietly start
 // improvising. The site's src/lib/bob-memory.ts carries the same number and
 // the same reasoning; they have to move together or the smaller one wins.
-const MAX_TURNS = 12;
+// 24 exchanges since 2026-12-22 (see MAX_INPUT_CHARS): worst case ~24 x 1300
+// tokens, a sixth of the window. The arithmetic above is the history of the
+// number, not its current bound.
+const MAX_TURNS = 48;
 const TIMEOUT_MS = 8_000; // fetching the grounding; the model gets its own, longer
 // Retrieval is an enhancement, so it gets a short leash: one embedding call
 // on a warm GPU is ~50 ms, and anything slower than this is not worth making
@@ -1488,11 +1495,11 @@ function languageDirective(english, strict, pointer) {
 // It is the visitor's own browser talking, so it is trusted no more than the
 // question itself: a string, bounded here whatever the page claims to have
 // bounded, stripped of control characters, and labelled as something to read
-// rather than something to obey. 3000 characters is the bench table (about
-// 1500) with room for one more command; at roughly three characters a token it
-// is ~1000 tokens against a window of 196608 per slot (llama-server runs
+// rather than something to obey. 12000 characters is the bench table (about
+// 1500) several times over; at roughly three characters a token it
+// is ~4000 tokens against a window of 196608 per slot (llama-server runs
 // `-c 393216 -np 2`, nixos-iac hosts/bob).
-const MAX_TERMINAL_CHARS = 3000;
+const MAX_TERMINAL_CHARS = 12000;
 
 /** The terminal text of a request, cleaned and bounded; "" when there is none. */
 function terminalContext(payload) {

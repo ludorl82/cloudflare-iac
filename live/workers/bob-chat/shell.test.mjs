@@ -27,8 +27,8 @@ test("not a string: ignored", () => {
 });
 
 test("bounded and cleaned", () => {
-  const long = terminalContext({ terminal: "x".repeat(10000) });
-  assert.equal(long.length, 3000);
+  const long = terminalContext({ terminal: "x".repeat(40000) });
+  assert.equal(long.length, 12000);
   const dirty = terminalContext({ terminal: "> /banc\r\nmodèle\tj/s\u001b[31m\n\n\n\n\nqwen4  60,9   \n" });
   assert.equal(dirty, "> /banc\nmodèle j/s [31m\n\nqwen4  60,9");
 });
