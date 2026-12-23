@@ -119,14 +119,16 @@ const WRITING_MODELS = "un gros modèle infonuagique (Opus 5, Fable 5)";
 // (a prompt whose cache was taken costs ~11 s to re-read, then the answer).
 const LOCAL_TIMEOUT_MS = 30_000;
 // How long a model has to say it is THERE (Ludo, 2026-12-23: no visitor waits
-// on a model that is not on the network). The request is streamed, and
-// llama-server sends its response headers the moment it accepts the request,
-// before it reads the prompt: 223 ms measured on bob with a 20 000-token
-// prompt nobody had cached, whose first word came 15 s later. So headers
-// within this delay mean "alive, working on it"; anything else — a refused
-// connection, a 502 from the tunnel, a 503 while the model loads, silence —
+// on a model that is not on the network). Asked with a request of its own, an
+// empty one: llama-server refuses it with a 400 in 13 ms, before any slot or
+// any reading, and a loading one says 503. No such word within this delay
 // means "not available", and the next in line is asked at once: the relief
 // model after qwen4, Bob's away line after the relief model.
+//
+// It was read off the question's own response headers, which llama-server does
+// send before reading (0.1 s measured on bob). They did not reach the Worker
+// in that time: every question that took more than 3 s to read was cut at
+// 3.1 s, and the visitor got the relief model with qwen4 in perfect health.
 const ANSWERING_MS = 3_000;
 // After qwen4 fails or times out, go straight to the relief model for this
 // long instead of making each visitor find out again. Kept in the isolate's
@@ -1842,25 +1844,71 @@ function completionText(body) {
   return out.trim();
 }
 
+/** Whether the model's server is there. An empty request: 400 is its word. */
+async function isPresent(env, url) {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      signal: AbortSignal.timeout(ANSWERING_MS),
+      headers: {
+        "content-type": "application/json",
+        "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID ?? "",
+        "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET ?? "",
+      },
+      body: "{}",
+    });
+    await res.body?.cancel();
+    return res.ok || res.status === 400 || res.status === 422;
+  } catch {
+    return false;
+  }
+}
+
+/** One answer. Fails with "absent" (no server there), "slow" (there, but past
+ * the caller's ceiling) or "error" as the message: what recordRelief keeps. */
 async function askLocal(env, grounding, messages, outer, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
-  // Two clocks on one request: ANSWERING_MS until the headers, then the
-  // caller's own ceiling (`outer`) for the answer itself.
+  // Two clocks: the presence question, asked beside the real one so that it
+  // costs no time, and the caller's own ceiling (`outer`) for the answer.
   const c = new AbortController();
   const stop = () => c.abort();
   if (outer?.aborted) stop();
   outer?.addEventListener?.("abort", stop, { once: true });
-  const signal = c.signal;
-  const answering = setTimeout(stop, ANSWERING_MS);
-  let res;
+  let answered = false;
+  let absent = false;
+  isPresent(env, target?.url ?? LOCAL_URL).then((there) => {
+    if (there || answered) return;
+    absent = true;
+    stop();
+  });
+  let text;
   try {
-    res = await fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target);
-  } finally {
-    clearTimeout(answering);
+    const res = await fetchModel(env, grounding, messages, c.signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target);
+    if (!res.ok) {
+      absent = absent || res.status >= 500;
+      throw new Error(`http ${res.status}`);
+    }
+    answered = true;
+    text = await res.text();
+  } catch {
+    throw new Error(absent ? "absent" : outer?.aborted ? "slow" : "error");
   }
-  if (!res.ok) throw new Error(`local ${res.status}`);
-  const reply = completionText(await res.text());
-  if (!reply) throw new Error("local empty");
+  const reply = completionText(text);
+  if (!reply) throw new Error("error");
   return reply;
+}
+
+/* When qwen4 did not answer a visitor, and why: read by bob, which knows
+   whether qwen4 was running at that time (nixos-iac, bob-relief-watch) and
+   tells Kuma. Nothing of the question or the visitor. */
+const RELIEF_KEY = "relief-events";
+const RELIEF_KEEP_MS = 24 * 3600_000;
+async function reliefEvents(kv, now = Date.now()) {
+  const all = (await kv.get(RELIEF_KEY, "json")) ?? [];
+  return (Array.isArray(all) ? all : []).filter((e) => now - Date.parse(e.at) < RELIEF_KEEP_MS);
+}
+async function recordRelief(kv, why, now = Date.now()) {
+  const events = [...(await reliefEvents(kv, now)), { at: new Date(now).toISOString(), why }].slice(-200);
+  await kv.put(RELIEF_KEY, JSON.stringify(events), { expirationTtl: RELIEF_KEEP_MS / 1000 });
 }
 
 function fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
@@ -1874,8 +1922,8 @@ function fetchModel(env, grounding, messages, signal, excerpts, english, pointer
     },
     body: JSON.stringify({
       model: target?.model ?? LOCAL_MODEL,
-      // Streamed for the headers, which come at once (ANSWERING_MS); the
-      // visitor still gets the answer whole.
+      // Streamed so that the connection is not silent while the answer is
+      // written; the visitor still gets it whole.
       stream: true,
       reasoning_effort: "none",
       max_tokens: MAX_TOKENS,
@@ -1916,7 +1964,7 @@ function fetchModel(env, grounding, messages, signal, excerpts, english, pointer
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { askLocal, completionText, localAvailable, withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { askLocal, reliefEvents, recordRelief, completionText, localAvailable, withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -2097,7 +2145,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 37,
+        version: 38,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -2105,6 +2153,12 @@ async function serveChat(request, env, ctx, opts = {}) {
         // "closed", "dev" or "all": whether the OpenAI-shaped door is open.
         api: env.API_OPEN === "all" || env.API_OPEN === "dev" ? env.API_OPEN : "closed",
       });
+    }
+
+    // The last day's switches to the relief model: times and reasons only.
+    if (url.pathname === "/api/bob/relief") {
+      if (!env.BOB_QUESTIONS) return json({ error: "no store" }, 503);
+      return json({ events: await reliefEvents(env.BOB_QUESTIONS) });
     }
 
     // Candidates for the suggested questions. NOT public: this is raw
@@ -2333,9 +2387,10 @@ async function serveChat(request, env, ctx, opts = {}) {
           // The model's rows from the bench, for the page to show as a table.
           facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
         });
-      } catch {
+      } catch (e) {
         // qwen4 is silent or too slow: the relief model takes the next minute.
         localAvailable(Date.now(), true);
+        if (env.BOB_QUESTIONS) ctx.waitUntil(recordRelief(env.BOB_QUESTIONS, ["absent", "slow"].includes(e?.message) ? e.message : "error").catch(() => {}));
       } finally {
         clearTimeout(t);
       }

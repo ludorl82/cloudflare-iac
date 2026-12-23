@@ -5,7 +5,7 @@
 //   node --test live/workers/bob-chat/butler.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { completionText, localAvailable, withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
+import { askLocal, reliefEvents, recordRelief, completionText, localAvailable, withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
 
 const base = { corpus: "", corpusFields: "kind|slug|date|author|title|en", fleet: "", fleetGenerated: "x" };
 
@@ -148,4 +148,64 @@ test("a streamed answer is read whole, and a plain one still is", () => {
   assert.equal(completionText(JSON.stringify({ choices: [{ message: { content: " Allo " } }] })), "Allo");
   assert.equal(completionText("down"), "");
   assert.equal(completionText(""), "");
+});
+
+/* A model's server, as fetch sees it: `presence` answers the empty request,
+   `answer` the question. "never" hangs until it is aborted. */
+function server({ presence, answer, after = 0 }) {
+  return async (_url, { body, signal }) => {
+    const what = body === "{}" ? presence : answer;
+    const wait = what === "never" ? 60_000 : body === "{}" ? 0 : after;
+    await new Promise((ok, no) => {
+      const t = setTimeout(ok, wait);
+      signal.addEventListener("abort", () => { clearTimeout(t); no(new Error("aborted")); }, { once: true });
+    });
+    return new Response(what === 200 ? '{"choices":[{"message":{"content":"Bonjour."}}]}' : "{}", { status: what });
+  };
+}
+async function askWith(fake, ceiling = 20_000) {
+  const real = globalThis.fetch;
+  globalThis.fetch = fake;
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ceiling);
+  const t0 = Date.now();
+  try {
+    return { reply: await askLocal({}, base, [{ role: "user", content: "allo" }], c.signal), ms: Date.now() - t0 };
+  } catch (e) {
+    return { why: e.message, ms: Date.now() - t0 };
+  } finally {
+    clearTimeout(t);
+    globalThis.fetch = real;
+  }
+}
+
+test("a model that is there may read for longer than three seconds", { concurrency: true }, async () => {
+  const r = await askWith(server({ presence: 400, answer: 200, after: 3_600 }));
+  assert.equal(r.reply, "Bonjour.");
+});
+
+test("a model that is not there is left at once, a slow one at the ceiling", async () => {
+  const silent = await askWith(server({ presence: "never", answer: "never" }));
+  assert.equal(silent.why, "absent");
+  assert.ok(silent.ms > 2_900 && silent.ms < 3_600, String(silent.ms));
+  for (const status of [502, 503]) {
+    const r = await askWith(server({ presence: status, answer: status }));
+    assert.equal(r.why, "absent");
+    assert.ok(r.ms < 500);
+  }
+  assert.equal((await askWith(server({ presence: 400, answer: "never" }), 300)).why, "slow");
+  assert.equal((await askWith(server({ presence: 400, answer: 400 }))).why, "error");
+});
+
+test("switches to the relief model are kept a day, with nothing of the question", async () => {
+  const store = new Map();
+  const kv = { get: async (k) => JSON.parse(store.get(k) ?? "null"), put: async (k, v) => void store.set(k, v) };
+  const t0 = Date.parse("2026-12-23T16:16:20Z");
+  await recordRelief(kv, "slow", t0 - 25 * 3600_000);
+  await recordRelief(kv, "slow", t0);
+  await recordRelief(kv, "absent", t0 + 1000);
+  assert.deepEqual(await reliefEvents(kv, t0 + 2000), [
+    { at: "2026-12-23T16:16:20.000Z", why: "slow" },
+    { at: "2026-12-23T16:16:21.000Z", why: "absent" },
+  ]);
 });
