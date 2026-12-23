@@ -109,6 +109,28 @@ resource "cloudflare_zero_trust_access_application" "ollama_v1_chat" {
   type             = "self_hosted"
 }
 
+# The relief model's chat route (tunnels.tf): bob-chat's token only. The
+# tu.pitonnes.ca Worker has no use for it.
+resource "cloudflare_zero_trust_access_application" "ollama_relief_chat" {
+  account_id                 = var.account_id
+  app_launcher_visible       = false
+  auto_redirect_to_identity  = false
+  domain                     = "ollama.tptpt.net/relief/v1/chat/completions"
+  enable_binding_cookie      = false
+  http_only_cookie_attribute = true
+  name                       = "Ollama relief chat /relief/v1 (service token)"
+  options_preflight_bypass   = false
+  policies = [
+    {
+      id         = cloudflare_zero_trust_access_policy.ollama_service_token.id
+      precedence = 1
+    },
+  ]
+  # Service tokens carry no session; every request re-authenticates.
+  session_duration = "0s"
+  type             = "self_hosted"
+}
+
 resource "cloudflare_zero_trust_access_application" "ollama_v1_embed" {
   account_id                 = var.account_id
   app_launcher_visible       = false
