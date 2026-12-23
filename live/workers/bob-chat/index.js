@@ -1550,6 +1550,135 @@ function terminalContext(payload) {
     .slice(0, MAX_TERMINAL_CHARS);
 }
 
+/* ------------------------------------------- figures, not from the model --- */
+
+// Measured on 2026-12-22: Bob names the right model and the right speed, and
+// slips when he reads two columns of test scores across several rows — the
+// right figures, on the wrong line. So the figures do not depend on him:
+//
+//   * benchFacts: for each benched model his answer names, the Worker attaches
+//     that model's rows straight from the published table. The page shows them
+//     under the answer. Whatever the sentence says, the table is right.
+//   * unsupportedFigures: every test score ("6/8") and every speed he wrote is
+//     looked up in what he was given to read. One that appears nowhere earns a
+//     single retry with a directive that names the mistake, as the language
+//     guard does; the second answer is returned either way.
+
+/** The bench table of the grounding as rows; [] when absent or malformed. */
+function benchRows(g) {
+  if (!g || typeof g.bench !== "string") return [];
+  return g.bench.split("\n").flatMap((line) => {
+    const [model, cards, speed, first, gib, tests, date] = line.split("|");
+    return model && cards && speed ? [{ model, cards, speed, first: first ?? "", gib: gib ?? "", tests: tests ?? "", date: date ?? "" }] : [];
+  });
+}
+
+const MAX_FACT_MODELS = 3;
+
+/** The rows of every benched model the reply names, longest name first so
+ * `flint-v1.1` is not read as `flint`. */
+function benchFacts(reply, g) {
+  const rows = benchRows(g);
+  if (!rows.length) return [];
+  const names = [...new Set(rows.map((r) => r.model))].sort((a, b) => b.length - a.length);
+  let rest = String(reply).toLowerCase();
+  const found = [];
+  for (const name of names) {
+    const re = new RegExp("(?<![a-z0-9.-])" + name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![a-z0-9-]|\\.[0-9])");
+    const m = re.exec(rest);
+    if (!m) continue;
+    found.push({ name, at: m.index });
+    // Blank it out so a shorter name inside it does not match as well.
+    rest = rest.replace(new RegExp(re.source, "g"), (s) => " ".repeat(s.length));
+  }
+  return found
+    .sort((a, b) => a.at - b.at)
+    .slice(0, MAX_FACT_MODELS)
+    .map(({ name }) => ({
+      model: name,
+      href: `/banc/${name}/`,
+      rows: rows.filter((r) => r.model === name).map(({ model, ...r }) => r),
+    }));
+}
+
+/** Test scores and speeds in the reply that appear nowhere in `sources`. */
+function unsupportedFigures(reply, sources) {
+  const hay = String(sources);
+  const bad = [];
+  const text = String(reply);
+  // "6/8", never a date ("24/7" is caught too, and is not in any source: the
+  // retry costs a few seconds, a wrong score costs the answer).
+  for (const m of text.matchAll(/(?<![\d/.,])(\d{1,2})\/(\d{1,2})(?![\d/])/g)) {
+    if (!new RegExp(`(?<![\\d/])${m[1]}/${m[2]}(?![\\d/])`).test(hay)) bad.push(m[0]);
+  }
+  // A speed: a number right before the unit. Rounding is his to do ("213" for
+  // "213,1"), so the whole part is what has to exist.
+  for (const m of text.matchAll(/(\d{1,4})(?:[.,](\d))?\s*(?:jetons?(?:\s+par\s+seconde|\/s(?:econde)?)|j\/s|tok(?:ens?)?(?:\/s| per second))/gi)) {
+    if (!new RegExp(`(?<![\\d.,])${m[1]}(?:[.,]\\d+)?(?![\\d])`).test(hay)) bad.push(m[0]);
+  }
+  return [...new Set(bad)];
+}
+
+function figuresDirective(english, bad) {
+  const list = bad.slice(0, 6).join(", ");
+  return english
+    ? `\n\nIMPORTANT: your previous attempt gave figures that are nowhere in what you were given to read (${list}). Write the answer again. Quote a figure ONLY by copying it from the line of the model it belongs to; when unsure, give no figure and point to the page.`
+    : `\n\nIMPORTANT : ta réponse précédente donnait des chiffres qui ne sont nulle part dans ce qu'on t'a donné à lire (${list}). Réécris la réponse. Tu cites un chiffre SEULEMENT en le recopiant de la ligne du modèle auquel il appartient ; dans le doute, tu ne donnes aucun chiffre et tu renvoies à la page.`;
+}
+
+/* ------------------------------------------------ visitors' suggestions --- */
+
+// A visitor's idea for the site, typed with /suggestion in the terminal. It is
+// NOT the model that sends anything: the page posts here, this stores it, and
+// the lab's nightly job reads the list with the same token it reads the
+// popular questions with and sends Ludo one digest in the morning. Nothing in
+// this file can make a phone ring.
+const SUGGEST_MIN = 10;
+const SUGGEST_MAX = 500;
+const SUGGESTIONS_PER_DAY = 40;
+const suggestKey = (d = new Date()) => `suggest:${d.toISOString().slice(0, 10)}`;
+
+/** The text as it will be stored, or null when it is not storable. */
+function cleanSuggestion(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (text.length < SUGGEST_MIN || text.length > SUGGEST_MAX) return null;
+  // Same bluntness as the questions: nothing address-shaped is kept, so a
+  // digest never carries a stranger's link, e-mail or phone number.
+  if (UNSTORABLE.test(text)) return null;
+  return text;
+}
+
+async function storeSuggestion(kv, text, page) {
+  const key = suggestKey();
+  let day = [];
+  try {
+    day = JSON.parse((await kv.get(key)) ?? "[]");
+  } catch {
+    day = [];
+  }
+  if (!Array.isArray(day)) day = [];
+  if (day.length >= SUGGESTIONS_PER_DAY) return false;
+  if (day.some((s) => s && s.text === text)) return true;
+  day.push({ t: new Date().toISOString(), text, page: page ? page.path : undefined });
+  await kv.put(key, JSON.stringify(day), { expirationTtl: QUESTION_TTL });
+  return true;
+}
+
+async function listSuggestions(kv, days) {
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const key = suggestKey(new Date(Date.now() - i * 86400000));
+    try {
+      const day = JSON.parse((await kv.get(key)) ?? "[]");
+      if (Array.isArray(day)) out.push(...day.filter((s) => s && typeof s.text === "string"));
+    } catch {
+      // a day that does not parse is a day with nothing in it
+    }
+  }
+  return out.sort((a, b) => String(a.t).localeCompare(String(b.t)));
+}
+
 /* ------------------------------------------- the page the visitor is on --- */
 
 // Bob is reachable from every page, and until now nothing said which one:
@@ -1616,18 +1745,19 @@ function terminalBlock(shell, english) {
 
 /** The last turn as the model reads it: excerpts, then the terminal, then the
  * question, then the two steers that have to be read last. */
-function lastTurnContent(content, { excerpts, shell, page, pageBody, english, pointer, strictLanguage } = {}) {
+function lastTurnContent(content, { excerpts, shell, page, pageBody, english, pointer, strictLanguage, closing } = {}) {
   return (
     (excerpts ? `${excerpts}\n\n---\n\n` : "") +
     pageBlock(page, pageBody, english) +
     terminalBlock(shell, english) +
     content +
     groundingDirective(english) +
-    languageDirective(english, strictLanguage, pointer)
+    languageDirective(english, strictLanguage, pointer) +
+    (closing ?? "")
   );
 }
 
-async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody) {
+async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing) {
   const res = await fetch(LOCAL_URL, {
     method: "POST",
     signal,
@@ -1663,7 +1793,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
           // system message would have made every visitor pay the cold price.
           return {
             role: m.role === "assistant" ? "assistant" : "user",
-            content: lastTurnContent(content, { excerpts, shell, page, pageBody, english, pointer, strictLanguage }),
+            content: lastTurnContent(content, { excerpts, shell, page, pageBody, english, pointer, strictLanguage, closing }),
           };
         }),
       ],
@@ -1683,7 +1813,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -1864,7 +1994,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 33,
+        version: 34,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -1884,6 +2014,33 @@ async function serveChat(request, env, ctx, opts = {}) {
       if (!want || got !== want) return json({ error: "not found" }, 404);
       if (!env.BOB_QUESTIONS) return json({ candidates: [] });
       return json({ candidates: await popularQuestions(env.BOB_QUESTIONS) });
+    }
+
+    // A visitor's suggestion in, and the night's reading of them out.
+    if (url.pathname === "/api/bob/suggestion") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "bad json" }, 400);
+      }
+      const text = cleanSuggestion(body?.text);
+      if (!text) return json({ ok: false, reason: "shape" }, 400);
+      const ip = request.headers.get("cf-connecting-ip") ?? "anon";
+      if (env.BOB_RL) {
+        const { success } = await env.BOB_RL.limit({ key: `s:${ip}` });
+        if (!success) return json({ ok: false, reason: "limited" }, 429);
+      }
+      if (!env.BOB_QUESTIONS) return json({ ok: false, reason: "closed" }, 503);
+      const kept = await storeSuggestion(env.BOB_QUESTIONS, text, pageContext(body));
+      return kept ? json({ ok: true }) : json({ ok: false, reason: "full" }, 429);
+    }
+    if (url.pathname === "/api/bob/suggestions") {
+      if (!probeToken(request, env)) return json({ error: "not found" }, 404);
+      if (!env.BOB_QUESTIONS) return json({ suggestions: [] });
+      const days = Math.min(7, Math.max(1, Number(url.searchParams.get("days")) || 2));
+      return json({ suggestions: await listSuggestions(env.BOB_QUESTIONS, days) });
     }
 
     if (url.pathname !== "/api/bob/chat") return json({ error: "not found" }, 404);
@@ -2051,12 +2208,25 @@ async function serveChat(request, env, ctx, opts = {}) {
           reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, true, shell, page, pageBody);
         }
 
+        // --- the figures guard: see unsupportedFigures() ----------------------
+        let figuresRetry;
+        const readable = [buildSystem(grounding), excerpts ?? "", shell, pageBody, ...messages.map((m) => String(m.content))].join("\n");
+        const bad = unsupportedFigures(reply, readable);
+        if (bad.length) {
+          figuresRetry = true;
+          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, languageRetry, shell, page, pageBody, figuresDirective(english, bad));
+        }
+
+        const facts = benchFacts(reply, grounding);
         return json({
           reply,
           source: "local",
           retrieved: excerpts ? true : undefined,
           languageRetry,
+          figuresRetry,
           links: extractLinks(reply, grounding),
+          // The model's rows from the bench, for the page to show as a table.
+          facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
         });
       } catch {
         // fall through to the quips
