@@ -5,7 +5,7 @@
 //   node --test live/workers/bob-chat/butler.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localAvailable, withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
+import { completionText, localAvailable, withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
 
 const base = { corpus: "", corpusFields: "kind|slug|date|author|title|en", fleet: "", fleetGenerated: "x" };
 
@@ -131,4 +131,21 @@ test("after a failure qwen4 is left alone for a minute, then asked again", () =>
   assert.equal(localAvailable(t0, true), false); // the failure itself
   assert.equal(localAvailable(t0 + 59_000), false);
   assert.equal(localAvailable(t0 + 60_000), true);
+});
+
+test("a streamed answer is read whole, and a plain one still is", () => {
+  const sse = [
+    'data: {"choices":[{"delta":{"role":"assistant","content":null}}]}',
+    "",
+    'data: {"choices":[{"delta":{"content":"Bon"}}]}',
+    'data: {"choices":[{"delta":{"content":"jour, \\"toi\\"."}}]}',
+    "data: {broken",
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{}}',
+    "data: [DONE]",
+    "",
+  ].join("\n");
+  assert.equal(completionText(sse), 'Bonjour, "toi".');
+  assert.equal(completionText(JSON.stringify({ choices: [{ message: { content: " Allo " } }] })), "Allo");
+  assert.equal(completionText("down"), "");
+  assert.equal(completionText(""), "");
 });
