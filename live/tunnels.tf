@@ -118,19 +118,6 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "k3s" {
         path     = "^/v1/embeddings$"
         service  = "http://bge-m3.bge-m3.svc.cluster.local:80"
       },
-      # The relief model (k3s-iac qwen-relief/): a small qwen on a cluster GPU
-      # node that is not bob, which the chat Worker falls back to when qwen4
-      # does not answer (the bench takes bob's cards for its runs). By PATH on
-      # the same name, for the reason given above; llama-server there runs with
-      # --api-prefix /relief, so nothing is rewritten on the way. The host-wide
-      # Access application already closes this path to everyone; its own
-      # service-token application (access-ollama.tf) is what opens it to the
-      # Worker, and the WAF rule (rulesets.tf) allows this exact path.
-      {
-        hostname = "ollama.tptpt.net"
-        path     = "^/relief/v1/chat/completions$"
-        service  = "http://qwen-relief.qwen-relief.svc.cluster.local:80"
-      },
       #
       # Everything on this hostname is the host's Ollama, dialled straight
       # at its LAN address like the router and automatron — it is not a cluster

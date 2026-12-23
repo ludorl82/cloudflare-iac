@@ -118,23 +118,23 @@ const WRITING_MODELS = "un gros modèle infonuagique (Opus 5, Fable 5)";
 // see ANSWERING_MS. This is the ceiling for a model that is there and working
 // (a prompt whose cache was taken costs ~11 s to re-read, then the answer).
 //
-// 60 s since the relief model runs only while qwen4 is away (Ludo, 2026-12-23:
-// qwen4 always answers, unless it is unloaded or down). Leaving a busy qwen4
-// at 30 s would now hand the visitor an away line, not the relief model.
+// 60 s since the same day (Ludo: qwen4 always answers, unless it is unloaded
+// or down). Nobody stands behind it: leaving a busy qwen4 at 30 s would hand
+// the visitor an away line. A small relief model stood there for a day, retired
+// on 2026-12-23 to leave its card to the voice models.
 const LOCAL_TIMEOUT_MS = 60_000;
 // How long a model has to say it is THERE (Ludo, 2026-12-23: no visitor waits
 // on a model that is not on the network). Asked with a request of its own, an
 // empty one: llama-server refuses it with a 400 in 13 ms, before any slot or
 // any reading, and a loading one says 503. No such word within this delay
-// means "not available", and the next in line is asked at once: the relief
-// model after qwen4, Bob's away line after the relief model.
+// means "not available", and the visitor gets Bob's away line at once.
 //
 // It was read off the question's own response headers, which llama-server does
 // send before reading (0.1 s measured on bob). They did not reach the Worker
 // in that time: every question that took more than 3 s to read was cut at
-// 3.1 s, and the visitor got the relief model with qwen4 in perfect health.
+// 3.1 s, and the visitor was sent away with qwen4 in perfect health.
 const ANSWERING_MS = 3_000;
-// After qwen4 is found absent, go straight to the relief model for this
+// After qwen4 is found absent, go straight to an away line for this
 // long instead of making each visitor find out again. Kept in the isolate's
 // memory: it is a courtesy, not a state to coordinate, and a fresh isolate
 // simply asks qwen4 once. Only for an absent one: a slow answer or an error
@@ -336,45 +336,6 @@ const AWAY = {
     "The cards are taken, I answer with no brain for a couple of minutes. Come back in a bit for a real answer. Until then:",
   ],
 };
-// The relief model: a small qwen on a cluster GPU node that is not bob
-// (k3s-iac qwen-relief/), asked when qwen4 does not answer. It runs only while
-// qwen4 is away (its controller, same directory), so for the first two minutes
-// of an outage nobody is there and the visitor gets an away line. Same hostname, a
-// path the tunnel routes to the cluster; same service token.
-const RELIEF_URL = "https://ollama.tptpt.net/relief/v1/chat/completions";
-const RELIEF_MODEL = "qwen-relief";
-const RELIEF_TIMEOUT_MS = 20_000;
-const RELIEF = { url: RELIEF_URL, model: RELIEF_MODEL };
-
-// What Bob says, once per conversation, when the small model is the one
-// answering (Ludo, 2026-12-22: a disclaimer, as a joke, that Bob is not all
-// there). The site may publish its own lines (reliefNotes / reliefNotesEn in
-// the grounding); these are the ones used until it does.
-const RELIEF_NOTES = {
-  fr: [
-    "(J'ai pas toute ma tête là : mon gros modèle est parti au banc d'essai, c'est son p'tit cousin qui tient le fort. Vérifie ce que je te dis.)",
-    "(Avertissement : je roule sur mon cerveau de secours, le format de poche. Les cartes sont prises. Prends mes réponses avec un grain de sel.)",
-    "(Bob en mode économie : le vrai cerveau est occupé ailleurs, il me reste le modèle de relève. Je fais de mon mieux, mais contre-vérifie.)",
-  ],
-  en: [
-    "(I am not all there right now: my big model is off at the bench and its little cousin is holding the fort. Double-check what I say.)",
-    "(Fair warning: I am running on my spare brain, the pocket-sized one. The cards are taken. Take my answers with a grain of salt.)",
-    "(Bob in economy mode: the real brain is busy elsewhere and the relief model is all I have. I do my best, but verify.)",
-  ],
-};
-function reliefPool(g, english) {
-  const own = g && (english ? g.reliefNotesEn : g.reliefNotes);
-  const lines = (Array.isArray(own) ? own : []).filter((q) => typeof q === "string" && q.trim() && q.length <= 300);
-  return lines.length ? lines : english ? RELIEF_NOTES.en : RELIEF_NOTES.fr;
-}
-/** The reply with Bob's "not all there" line under it, unless this
- * conversation already carries one. */
-function withReliefNote(reply, g, english, messages, choose = pick) {
-  const every = [...reliefPool(g, false), ...reliefPool(g, true), ...RELIEF_NOTES.fr, ...RELIEF_NOTES.en];
-  const said = (messages ?? []).some((m) => m.role === "assistant" && every.some((n) => String(m.content).includes(n)));
-  return said ? reply : `${reply}\n\n${choose(reliefPool(g, english))}`;
-}
-
 /** "I am away" and one published line, or null when the site published none. */
 function awayQuip(g, english, choose = pick) {
   const pool = g && (english ? g.quipsEn : g.quips);
@@ -1873,7 +1834,7 @@ async function isPresent(env, url) {
 
 /** One answer. Fails with "absent" (no server there), "slow" (there, but past
  * the caller's ceiling) or "error" as the message: what recordRelief keeps. */
-async function askLocal(env, grounding, messages, outer, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
+async function askLocal(env, grounding, messages, outer, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing) {
   // Two clocks: the presence question, asked beside the real one so that it
   // costs no time, and the caller's own ceiling (`outer`) for the answer.
   const c = new AbortController();
@@ -1882,14 +1843,14 @@ async function askLocal(env, grounding, messages, outer, excerpts, english, poin
   outer?.addEventListener?.("abort", stop, { once: true });
   let answered = false;
   let absent = false;
-  isPresent(env, target?.url ?? LOCAL_URL).then((there) => {
+  isPresent(env, LOCAL_URL).then((there) => {
     if (there || answered) return;
     absent = true;
     stop();
   });
   let text;
   try {
-    const res = await fetchModel(env, grounding, messages, c.signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target);
+    const res = await fetchModel(env, grounding, messages, c.signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing);
     if (!res.ok) {
       absent = absent || res.status >= 500;
       throw new Error(`http ${res.status}`);
@@ -1918,8 +1879,8 @@ async function recordRelief(kv, why, now = Date.now()) {
   await kv.put(RELIEF_KEY, JSON.stringify(events), { expirationTtl: RELIEF_KEEP_MS / 1000 });
 }
 
-function fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, target) {
-  return fetch(target?.url ?? LOCAL_URL, {
+function fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing) {
+  return fetch(LOCAL_URL, {
     method: "POST",
     signal,
     headers: {
@@ -1928,7 +1889,7 @@ function fetchModel(env, grounding, messages, signal, excerpts, english, pointer
       "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET ?? "",
     },
     body: JSON.stringify({
-      model: target?.model ?? LOCAL_MODEL,
+      model: LOCAL_MODEL,
       // Streamed so that the connection is not silent while the answer is
       // written; the visitor still gets it whole.
       stream: true,
@@ -1971,7 +1932,7 @@ function fetchModel(env, grounding, messages, signal, excerpts, english, pointer
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { askLocal, reliefEvents, recordRelief, completionText, localAvailable, withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { askLocal, reliefEvents, recordRelief, completionText, localAvailable, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -2152,7 +2113,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 39,
+        version: 40,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -2162,7 +2123,8 @@ async function serveChat(request, env, ctx, opts = {}) {
       });
     }
 
-    // The last day's switches to the relief model: times and reasons only.
+    // The last day's questions qwen4 left unanswered: times and reasons only
+    // (the path kept its name from the relief model's day: bob reads it).
     if (url.pathname === "/api/bob/relief") {
       if (!env.BOB_QUESTIONS) return json({ error: "no store" }, 503);
       return json({ events: await reliefEvents(env.BOB_QUESTIONS) });
@@ -2368,7 +2330,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         const want = english ? "en" : "fr";
         const got = languageOf(reply);
         // A retry that fails or runs out of time keeps the answer already in
-        // hand: the visitor is not sent to the relief model for a second try.
+        // hand: the visitor is not sent an away line for a second try.
         if (got && got !== want) {
           languageRetry = true;
           reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, true, shell, page, pageBody).catch(() => reply);
@@ -2395,7 +2357,7 @@ async function serveChat(request, env, ctx, opts = {}) {
           facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
         });
       } catch (e) {
-        // qwen4 is absent: the relief model takes the next minute.
+        // qwen4 is absent: away lines for the next minute.
         const why = ["absent", "slow"].includes(e?.message) ? e.message : "error";
         localAvailable(Date.now(), why);
         if (env.BOB_QUESTIONS) ctx.waitUntil(recordRelief(env.BOB_QUESTIONS, why).catch(() => {}));
@@ -2404,49 +2366,9 @@ async function serveChat(request, env, ctx, opts = {}) {
       }
     }
 
-    // --- the relief model ----------------------------------------------------
-    //
-    // qwen4 did not answer: ask the small model in the cluster. One retry at
-    // most, for the language or for a figure it could not have read; a figure
-    // it still invents sends the visitor to the quips instead, because a joke
-    // is better than a wrong number. Every answer says, once per conversation,
-    // that Bob is not all there.
-    {
-      const c = new AbortController();
-      const t = setTimeout(() => c.abort(), RELIEF_TIMEOUT_MS);
-      try {
-        const readable = [buildSystem(grounding), excerpts ?? "", shell, pageBody, ...messages.map((m) => String(m.content))].join("\n");
-        const ask = (strict, closing) =>
-          askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, strict, shell, page, pageBody, closing, RELIEF);
-        let reply = await ask(false);
-        const got = languageOf(reply);
-        const wrongLanguage = Boolean(got && got !== (english ? "en" : "fr"));
-        let bad = unsupportedFigures(reply, readable);
-        if (wrongLanguage || bad.length) {
-          reply = await ask(wrongLanguage, bad.length ? figuresDirective(english, bad) : undefined);
-          bad = unsupportedFigures(reply, readable);
-        }
-        if (!bad.length) {
-          const facts = benchFacts(reply, grounding);
-          return json({
-            reply: withReliefNote(reply, grounding, english, messages),
-            source: "relief",
-            fallback: true,
-            retrieved: excerpts ? true : undefined,
-            links: extractLinks(reply, grounding),
-            facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
-          });
-        }
-      } catch {
-        // fall through to the quips
-      } finally {
-        clearTimeout(t);
-      }
-    }
-
     // --- the safety net ----------------------------------------------------
     //
-    // Neither model answered. Most evenings qwen4's silence is the bench: it takes the
+    // qwen4 did not answer. Most evenings qwen4's silence is the bench: it takes the
     // cards for a run and qwen4 is stopped for the length of it. Bob says he is
     // away and tells one of his own lines, published by the site (bob-humor.ts)
     // so they are edited there, not here. No lines published: the old shrug.
