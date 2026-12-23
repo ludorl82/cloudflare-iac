@@ -109,7 +109,8 @@ resource "cloudflare_zero_trust_access_application" "ollama_v1_chat" {
   type             = "self_hosted"
 }
 
-# The relief model's chat route (tunnels.tf): bob-chat's token only. The
+# RETIRED 2026-12-23 with the relief model: no route, closed by the WAF. To be
+# removed by hand (CI refuses a destroy). Was: bob-chat's token only. The
 # tu.pitonnes.ca Worker has no use for it.
 resource "cloudflare_zero_trust_access_application" "ollama_relief_chat" {
   account_id                 = var.account_id
