@@ -113,7 +113,23 @@ const WRITING_MODELS = "un gros modèle infonuagique (Opus 5, Fable 5)";
 // cache and 28.6 s for the comparable model on its first ever load, so 25 s —
 // what the 9.3 GB 14b needed — would hand the first visitor after a reboot a
 // canned quip instead of an answer.
-const LOCAL_TIMEOUT_MS = 90_000;
+//
+// 20 s since 2026-12-23 (Ludo: a visitor cannot wait a minute). The long
+// ceilings above were there because the only thing behind qwen4 was a canned
+// line; there is a relief model now, and it answers in two seconds. A warm
+// call is 2 to 5 s and the slowest measured that evening was 13 s.
+const LOCAL_TIMEOUT_MS = 20_000;
+// After qwen4 fails or times out, go straight to the relief model for this
+// long instead of making each visitor find out again. Kept in the isolate's
+// memory: it is a courtesy, not a state to coordinate, and a fresh isolate
+// simply asks qwen4 once.
+const LOCAL_REST_MS = 60_000;
+let localRestUntil = 0;
+/** Whether qwen4 is to be asked now; `failed` records a failure. */
+function localAvailable(now = Date.now(), failed = false) {
+  if (failed) localRestUntil = now + LOCAL_REST_MS;
+  return now >= localRestUntil;
+}
 // No num_ctx any more (2026-12-10): the /v1 route has no such field and the
 // context is the SERVER's — OLLAMA_CONTEXT_LENGTH=131072 under Ollama, `-c` under
 // llama-server (nixos-iac hosts/bob/configuration.nix). Ollama's default of
@@ -1850,7 +1866,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { localAvailable, withReliefNote, RELIEF_NOTES, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -2031,7 +2047,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 35,
+        version: 36,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -2214,7 +2230,7 @@ async function serveChat(request, env, ctx, opts = {}) {
     }
 
     // --- the model, on `bob` -----------------------------------------------
-    {
+    if (localAvailable()) {
       const c = new AbortController();
       const t = setTimeout(() => c.abort(), LOCAL_TIMEOUT_MS);
       try {
@@ -2240,9 +2256,11 @@ async function serveChat(request, env, ctx, opts = {}) {
         let languageRetry;
         const want = english ? "en" : "fr";
         const got = languageOf(reply);
+        // A retry that fails or runs out of time keeps the answer already in
+        // hand: the visitor is not sent to the relief model for a second try.
         if (got && got !== want) {
           languageRetry = true;
-          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, true, shell, page, pageBody);
+          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, true, shell, page, pageBody).catch(() => reply);
         }
 
         // --- the figures guard: see unsupportedFigures() ----------------------
@@ -2251,7 +2269,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         const bad = unsupportedFigures(reply, readable);
         if (bad.length) {
           figuresRetry = true;
-          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, languageRetry, shell, page, pageBody, figuresDirective(english, bad));
+          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, languageRetry, shell, page, pageBody, figuresDirective(english, bad)).catch(() => reply);
         }
 
         const facts = benchFacts(reply, grounding);
@@ -2266,7 +2284,8 @@ async function serveChat(request, env, ctx, opts = {}) {
           facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
         });
       } catch {
-        // fall through to the quips
+        // qwen4 is silent or too slow: the relief model takes the next minute.
+        localAvailable(Date.now(), true);
       } finally {
         clearTimeout(t);
       }

@@ -5,7 +5,7 @@
 //   node --test live/workers/bob-chat/butler.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
+import { localAvailable, withReliefNote, RELIEF_NOTES, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, extractLinks, awayQuip, pageContext, pageText, pageBlock, lastTurnContent, terminalLinks, buildSystem, groundingDirective, languageDirective } from "./index.js";
 
 const base = { corpus: "", corpusFields: "kind|slug|date|author|title|en", fleet: "", fleetGenerated: "x" };
 
@@ -123,4 +123,12 @@ test("the relief model's answers carry Bob's disclaimer once per conversation", 
   assert.ok(withReliefNote("Yes.", {}, true, [], first).endsWith(RELIEF_NOTES.en[0]));
   assert.ok(withReliefNote("Oui.", { reliefNotes: ["(Bob de poche.)"] }, false, [], first).endsWith("(Bob de poche.)"));
   assert.ok(withReliefNote("Oui.", { reliefNotes: [12, ""] }, false, [], first).endsWith(RELIEF_NOTES.fr[0]));
+});
+
+test("after a failure qwen4 is left alone for a minute, then asked again", () => {
+  const t0 = 1_800_000_000_000;
+  assert.equal(localAvailable(t0), true);
+  assert.equal(localAvailable(t0, true), false); // the failure itself
+  assert.equal(localAvailable(t0 + 59_000), false);
+  assert.equal(localAvailable(t0 + 60_000), true);
 });
