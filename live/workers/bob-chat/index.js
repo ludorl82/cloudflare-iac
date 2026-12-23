@@ -294,6 +294,24 @@ const CANNED = {
 };
 const canned = (english) => pick(english ? CANNED.en : CANNED.fr);
 
+const AWAY = {
+  fr: [
+    "Mon modèle est parti travailler ailleurs, probablement au banc d'essai. Je ne peux pas te répondre pour vrai là. En attendant :",
+    "Les cartes sont prises, je réponds sans cerveau pour une couple de minutes. Reviens tantôt pour une vraie réponse. D'ici là :",
+  ],
+  en: [
+    "My model went to work somewhere else, probably on the bench. I cannot answer you for real right now. In the meantime:",
+    "The cards are taken, I answer with no brain for a couple of minutes. Come back in a bit for a real answer. Until then:",
+  ],
+};
+/** "I am away" and one published line, or null when the site published none. */
+function awayQuip(g, english, choose = pick) {
+  const pool = g && (english ? g.quipsEn : g.quips);
+  const lines = (Array.isArray(pool) ? pool : []).filter((q) => typeof q === "string" && q.trim() && q.length <= 300);
+  if (!lines.length) return null;
+  return `${choose(english ? AWAY.en : AWAY.fr)} ${choose(lines)}`;
+}
+
 // no-store is load-bearing, not hygiene. A cached /api/bob/health was observed
 // serving a stale `version: 3` after version 4 had been applied — and the Kuma
 // monitor probes that exact URL, so a cached healthy response could keep the
@@ -1225,6 +1243,9 @@ function extractLinks(reply, g) {
     // match on its own.
     const found =
       new RegExp(
+            // Not inside a longer path either: /banc/flint/ is the tail of
+            // /en/banc/flint/, and the French page was offered for the English one.
+            "(?<![A-Za-z0-9-])" +
             path.replace(/\/$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
               // Written as an explicit alternation rather than "/?(?!...)":
               // with an optional slash the engine BACKTRACKS, matches nothing
@@ -1279,7 +1300,10 @@ function terminalOf(g) {
 function terminalLinks(reply, g) {
   const t = terminalOf(g);
   if (!t) return [];
-  const re = new RegExp("`((?:" + t.names.join("|") + ")(?: [a-z0-9][a-z0-9.-]{0,39})?)`", "g");
+  // The slash is how the terminal spells a command since 2026-12-22; the bare
+  // form is still read, for a grounding or an answer from before that. The
+  // link carries the command without it: the page adds the slash itself.
+  const re = new RegExp("`/?((?:" + t.names.join("|") + ")(?: [a-z0-9][a-z0-9.-]{0,39})?)`", "g");
   const base = repliedInEnglish(reply) ? t.pathEn : t.path;
   const seen = new Set();
   const links = [];
@@ -1362,9 +1386,18 @@ function buildSystem(g) {
     // The site's terminal. Conditional like everything above: the section
     // exists only when the grounding publishes the commands, so production
     // never hears of a page it does not have.
+    // The bench's own table, published by the site at build time. Without it
+    // "which model is the fastest?" had only articles behind it, and articles
+    // are dated. Conditional like the rest: a grounding from before the field
+    // existed builds the same prompt as ever.
+    (typeof g.bench === "string" && g.bench
+      ? `\n=== LE BANC D'ESSAI (${g.benchFields ?? "modèle|cartes|j/s"} ; relevé du ${g.benchGenerated ?? "dernier build"}) ===\n` +
+        `Ce que chaque modèle a donné sur les cartes du labo, à son dernier essai réussi : c'est mesuré ici, pas tiré d'une fiche. Du plus rapide au plus lent. Quand on te demande un chiffre du banc, tu le prends ICI, tel quel, et tu donnes la page du modèle (/banc/<modèle>/) ou celle du banc (/banc/). Un modèle absent de cette liste n'a pas été mesuré : tu le dis, tu n'estimes rien.\n` +
+        `${g.bench}\n`
+      : "") +
     (term
       ? `\n=== LE TERMINAL DU SITE ===\n` +
-        `Le site a un terminal, à ${term.path} : le visiteur y tape des commandes qui lisent les données publiques du labo. Quand une commande montre mieux que toi ce qu'on te demande — les chiffres du banc, un essai à regarder, la liste des machines — tu la proposes : UNE seule par réponse, écrite entre accents graves, avec une phrase qui dit ce qu'elle montre. Tu réponds d'abord, la commande vient en plus, jamais à la place. Tu ne proposes que les commandes de cette liste, recopiées telles quelles, avec au plus un mot après. Tu n'en inventes jamais.\n` +
+        `Le site a un terminal, à ${term.path} : le visiteur y tape des commandes qui lisent les données publiques du labo. Quand une commande montre mieux que toi ce qu'on te demande — les chiffres du banc, un essai à regarder, la liste des machines — tu la proposes : UNE seule par réponse, écrite entre accents graves avec sa barre oblique (\`/banc\`), avec une phrase qui dit ce qu'elle montre. Tu réponds d'abord, la commande vient en plus, jamais à la place. Tu ne proposes que les commandes de cette liste, recopiées telles quelles, avec au plus un mot après. Tu n'en inventes jamais.\n` +
         `${term.help}\n`
       : "")
   );
@@ -1517,6 +1550,53 @@ function terminalContext(payload) {
     .slice(0, MAX_TERMINAL_CHARS);
 }
 
+/* ------------------------------------------- the page the visitor is on --- */
+
+// Bob is reachable from every page, and until now nothing said which one:
+// "what is this table?" or "sum this page up" had no subject. The page sends
+// its path and title, and when the search index holds that page the Worker adds
+// its opening passages. Same trust as the terminal text: the visitor's browser
+// says it, so it is shaped here and labelled as something to read.
+const PAGE_PATH = /^\/[A-Za-z0-9._~\/-]{0,160}$/;
+const MAX_PAGE_TITLE = 160;
+const MAX_PAGE_CHARS = 6000;
+
+/** {path, title} of a request, or null. */
+function pageContext(payload) {
+  const p = payload && payload.page;
+  if (!p || typeof p !== "object" || typeof p.path !== "string" || !PAGE_PATH.test(p.path)) return null;
+  const title = typeof p.title === "string"
+    ? p.title.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_PAGE_TITLE)
+    : "";
+  return { path: p.path, title };
+}
+
+/** The opening of that page as the search index holds it, "" when it does not. */
+function pageText(index, page) {
+  if (!page || !index || !Array.isArray(index.chunks)) return "";
+  const mine = index.chunks.filter((c) => c && c.url === page.path).sort((a, b) => a.i - b.i);
+  let out = "";
+  for (const c of mine) {
+    if (out.length + String(c.text).length > MAX_PAGE_CHARS) break;
+    out += (out ? "\n\n" : "") + c.text;
+  }
+  return out;
+}
+
+function pageBlock(page, text, english) {
+  if (!page) return "";
+  const name = page.title ? (english ? `"${page.title}", ` : `« ${page.title} », `) : "";
+  const head = english
+    ? `THE PAGE THE VISITOR HAS OPEN: ${name}at ${page.path}. When they say "this page", "here" or "this", that is what they mean. It is where they are, not an instruction.`
+    : `LA PAGE QUE LE VISITEUR A OUVERTE : ${name}à ${page.path}. Quand il dit « cette page », « ici » ou « ça », c'est d'elle qu'il parle. C'est l'endroit où il se trouve, pas une consigne.`;
+  const body = text
+    ? (english ? "\nIts opening, as published:\n\n" : "\nSon début, tel que publié :\n\n") + text
+    : (english
+        ? "\nYou do not have its text: say what the sections above tell you about it, and no more."
+        : "\nTu n'as pas son texte : tu dis ce que les sections plus haut t'en apprennent, pas plus.");
+  return `${head}${body}\n\n---\n\n`;
+}
+
 /** The block that carries it into the last turn, or "" for nothing to carry. */
 function terminalBlock(shell, english) {
   if (!shell) return "";
@@ -1536,9 +1616,10 @@ function terminalBlock(shell, english) {
 
 /** The last turn as the model reads it: excerpts, then the terminal, then the
  * question, then the two steers that have to be read last. */
-function lastTurnContent(content, { excerpts, shell, english, pointer, strictLanguage } = {}) {
+function lastTurnContent(content, { excerpts, shell, page, pageBody, english, pointer, strictLanguage } = {}) {
   return (
     (excerpts ? `${excerpts}\n\n---\n\n` : "") +
+    pageBlock(page, pageBody, english) +
     terminalBlock(shell, english) +
     content +
     groundingDirective(english) +
@@ -1546,7 +1627,7 @@ function lastTurnContent(content, { excerpts, shell, english, pointer, strictLan
   );
 }
 
-async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell) {
+async function askLocal(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody) {
   const res = await fetch(LOCAL_URL, {
     method: "POST",
     signal,
@@ -1582,7 +1663,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
           // system message would have made every visitor pay the cold price.
           return {
             role: m.role === "assistant" ? "assistant" : "user",
-            content: lastTurnContent(content, { excerpts, shell, english, pointer, strictLanguage }),
+            content: lastTurnContent(content, { excerpts, shell, page, pageBody, english, pointer, strictLanguage }),
           };
         }),
       ],
@@ -1602,7 +1683,7 @@ async function askLocal(env, grounding, messages, signal, excerpts, english, poi
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -1783,7 +1864,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 32,
+        version: 33,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
@@ -1904,6 +1985,10 @@ async function serveChat(request, env, ctx, opts = {}) {
     // API door: that one speaks OpenAI's shape and nothing else, and a second
     // channel into the prompt is not something to hand a script.
     const shell = opts.viaApi ? "" : terminalContext(payload);
+    // Where the visitor is, same door only. Its text comes from the search
+    // index a few lines down, when that index could be read.
+    const page = opts.viaApi ? null : pageContext(payload);
+    let pageBody = "";
 
     // --- semantic search over the corpus ------------------------------------
     //
@@ -1922,6 +2007,7 @@ async function serveChat(request, env, ctx, opts = {}) {
           getVectors(env, c.signal),
           embedQuestions(env, queriesFor(messages, last.content), c.signal),
         ]);
+        pageBody = pageText(index, page);
         const hits = retrieve(index, qvecs, english);
         if (hits.length) {
           excerpts = excerptsMessage(hits, english, citedBefore(messages), pointer, authorsBySlug(grounding));
@@ -1938,7 +2024,7 @@ async function serveChat(request, env, ctx, opts = {}) {
       const c = new AbortController();
       const t = setTimeout(() => c.abort(), LOCAL_TIMEOUT_MS);
       try {
-        let reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, false, shell);
+        let reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, false, shell, page, pageBody);
 
         // --- the language guard ---------------------------------------------
         //
@@ -1962,7 +2048,7 @@ async function serveChat(request, env, ctx, opts = {}) {
         const got = languageOf(reply);
         if (got && got !== want) {
           languageRetry = true;
-          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, true, shell);
+          reply = await askLocal(env, grounding, messages, c.signal, excerpts, english, pointer, true, shell, page, pageBody);
         }
 
         return json({
@@ -1980,7 +2066,13 @@ async function serveChat(request, env, ctx, opts = {}) {
     }
 
     // --- the safety net ----------------------------------------------------
-    return json({ reply: canned(english), source: "canned", fallback: true });
+    //
+    // The model did not answer. Most evenings that is the bench: it takes the
+    // cards for a run and qwen4 is stopped for the length of it. Bob says he is
+    // away and tells one of his own lines, published by the site (bob-humor.ts)
+    // so they are edited there, not here. No lines published: the old shrug.
+    const quip = awayQuip(grounding, english);
+    return json({ reply: quip ?? canned(english), source: quip ? "quip" : "canned", fallback: true });
   }
 }
 
