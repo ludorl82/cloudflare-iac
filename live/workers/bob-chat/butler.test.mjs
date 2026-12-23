@@ -125,10 +125,12 @@ test("the relief model's answers carry Bob's disclaimer once per conversation", 
   assert.ok(withReliefNote("Oui.", { reliefNotes: [12, ""] }, false, [], first).endsWith(RELIEF_NOTES.fr[0]));
 });
 
-test("after a failure qwen4 is left alone for a minute, then asked again", () => {
+test("an absent qwen4 is left alone for a minute, a slow one is asked again", () => {
   const t0 = 1_800_000_000_000;
   assert.equal(localAvailable(t0), true);
-  assert.equal(localAvailable(t0, true), false); // the failure itself
+  assert.equal(localAvailable(t0, "slow"), true);
+  assert.equal(localAvailable(t0, "error"), true);
+  assert.equal(localAvailable(t0, "absent"), false); // the failure itself
   assert.equal(localAvailable(t0 + 59_000), false);
   assert.equal(localAvailable(t0 + 60_000), true);
 });
