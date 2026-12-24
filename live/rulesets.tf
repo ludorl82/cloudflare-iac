@@ -131,14 +131,15 @@ resource "cloudflare_ruleset" "tptpt_net_firewall" {
     # 2026-12-10: bob runs llama-server now (nixos-iac#393), which speaks only
     # /v1, and the embeddings go to bge-m3 on vega. Ollama's /api/chat and
     # /api/embed, kept open for the transition, are closed again (nothing
-    # behind this name answers them any more).
+    # behind this name answers them any more). /engines/haiku-site/chat/completions
+    # since 2026-12-23: the chat's cloud relief, by LiteLLM (tunnels.tf).
     {
       action = "block"
       action_parameters = {
       }
-      description = "ollama.tptpt.net: allow only POST /v1/chat/completions, /v1/embeddings"
+      description = "ollama.tptpt.net: allow only POST /v1/chat/completions, /v1/embeddings, /engines/haiku-site/chat/completions"
       enabled     = true
-      expression  = "http.host eq \"ollama.tptpt.net\" and not (http.request.method eq \"POST\" and (http.request.uri.path eq \"/v1/chat/completions\" or http.request.uri.path eq \"/v1/embeddings\"))"
+      expression  = "http.host eq \"ollama.tptpt.net\" and not (http.request.method eq \"POST\" and (http.request.uri.path eq \"/v1/chat/completions\" or http.request.uri.path eq \"/v1/embeddings\" or http.request.uri.path eq \"/engines/haiku-site/chat/completions\"))"
     },
   ]
   zone_id = "ac2b2755b8dafa75877f34dd6d678fbb"

@@ -109,17 +109,18 @@ resource "cloudflare_zero_trust_access_application" "ollama_v1_chat" {
   type             = "self_hosted"
 }
 
-# RETIRED 2026-12-23 with the relief model: no route, closed by the WAF. To be
-# removed by hand (CI refuses a destroy). Was: bob-chat's token only. The
-# tu.pitonnes.ca Worker has no use for it.
+# The chat's cloud relief (tunnels.tf): LiteLLM in the cluster, for bob-chat's
+# token only. The tu.pitonnes.ca Worker has no use for it. The resource keeps
+# the name it had for the local relief model, retired on 2026-12-23: renaming
+# it would be a destroy.
 resource "cloudflare_zero_trust_access_application" "ollama_relief_chat" {
   account_id                 = var.account_id
   app_launcher_visible       = false
   auto_redirect_to_identity  = false
-  domain                     = "ollama.tptpt.net/relief/v1/chat/completions"
+  domain                     = "ollama.tptpt.net/engines/haiku-site/chat/completions"
   enable_binding_cookie      = false
   http_only_cookie_attribute = true
-  name                       = "Ollama relief chat /relief/v1 (service token)"
+  name                       = "Chat relief by LiteLLM, haiku-site (service token)"
   options_preflight_bypass   = false
   policies = [
     {
