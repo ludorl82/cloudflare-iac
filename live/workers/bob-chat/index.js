@@ -25,8 +25,8 @@
 // the persona's two-or-three sentences ever need.
 const MAX_TOKENS = 500;
 // Quadrupled on 2026-12-22 with the two limits below, at Ludo's call and
-// without a bench: the window is 163840 tokens per slot now (llama-server
-// `-c 491520 -np 3`, nixos-iac hosts/bob), and these numbers were sized for
+// without a bench: the window is 196608 tokens per slot now (llama-server
+// `-c 393216 -np 2`, nixos-iac hosts/bob), and these numbers were sized for
 // 16384. What they cost is no longer room but the time to read the prompt.
 const MAX_INPUT_CHARS = 2000;
 // Six exchanges, client-held; the Worker keeps no memory of its own. Raised
@@ -1585,8 +1585,8 @@ function languageDirective(english, strict, pointer) {
 // bounded, stripped of control characters, and labelled as something to read
 // rather than something to obey. 12000 characters is the bench table (about
 // 1500) several times over; at roughly three characters a token it
-// is ~4000 tokens against a window of 163840 per slot (llama-server runs
-// `-c 491520 -np 3`, nixos-iac hosts/bob).
+// is ~4000 tokens against a window of 196608 per slot (llama-server runs
+// `-c 393216 -np 2`, nixos-iac hosts/bob).
 const MAX_TERMINAL_CHARS = 12000;
 
 /** The terminal text of a request, cleaned and bounded; "" when there is none. */
