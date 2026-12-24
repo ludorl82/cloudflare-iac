@@ -118,6 +118,14 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "k3s" {
         path     = "^/v1/embeddings$"
         service  = "http://bge-m3.bge-m3.svc.cluster.local:80"
       },
+      # The chat's cloud relief: LiteLLM (k3s-iac litellm/), one model only, the
+      # one in the path. Its own key is asked on top of Access. By PATH on the
+      # same name, for the reason given above.
+      {
+        hostname = "ollama.tptpt.net"
+        path     = "^/engines/haiku-site/chat/completions$"
+        service  = "http://litellm.litellm.svc.cluster.local:4000"
+      },
       #
       # Everything on this hostname is the host's Ollama, dialled straight
       # at its LAN address like the router and automatron — it is not a cluster

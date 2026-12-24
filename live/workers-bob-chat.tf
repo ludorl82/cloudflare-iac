@@ -5,8 +5,9 @@
 # it lands in neither git nor state.
 #
 # The KV namespace and the AWS credentials went with Bedrock on 2026-09-07: the
-# namespace held one key, a per-day spend counter, and there is no spend to
-# count now that Bob runs on the lab's own GPU.
+# namespace held one key, a per-day spend counter. Since 2026-12-23 Claude
+# Haiku answers when qwen4 does not; its daily ceiling is counted in
+# bob-questions, under `cloud:<day>`.
 #
 # The Worker source is plain single-file ESM with no build step, because
 # content_sha256 has to be computable at PLAN time from a bare checkout. See the
@@ -36,8 +37,8 @@ resource "cloudflare_workers_script" "bob_chat" {
   compatibility_date = "2026-09-01"
 
   # A Workers upload replaces the ENTIRE binding set, so anything absent from
-  # this list is dropped. CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET and
-  # POPULAR_TOKEN are set out of band and would be wiped by the next apply
+  # this list is dropped. CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET,
+  # POPULAR_TOKEN and LITELLM_KEY (the cloud relief; without it, away lines) are set out of band and would be wiped by the next apply
   # without this — see
   # provider issues #5892 and #2393. Never give secret_text a real value here:
   # that writes the credential into terraform.tfstate in S3.

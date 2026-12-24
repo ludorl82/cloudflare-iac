@@ -13,8 +13,10 @@
  * the point. Everything that served that: SigV4 signing, the KV spend counter,
  * the $0.25/day cap and the AWS credentials, went with it. Git remembers.
  *
- * What that trade costs: there is no cloud tier left to catch a lab outage, so
- * `bob` being unreachable means canned quips rather than a weaker answer.
+ * Since 2026-12-23 (Ludo) Claude Haiku 5.5 answers when qwen4 does not: through
+ * the lab's LiteLLM, then OpenRouter, held to Anthropic. The visitor is told on
+ * each such answer, the site's privacy page says it, and a daily ceiling bounds
+ * the bill. No LITELLM_KEY secret: no cloud, and Bob's away lines as before.
  */
 
 // 300 was marginal, not safe: a reply measured at ~273 tokens completed, and a
@@ -119,22 +121,22 @@ const WRITING_MODELS = "un gros modèle infonuagique (Opus 5, Fable 5)";
 // (a prompt whose cache was taken costs ~11 s to re-read, then the answer).
 //
 // 60 s since the same day (Ludo: qwen4 always answers, unless it is unloaded
-// or down). Nobody stands behind it: leaving a busy qwen4 at 30 s would hand
-// the visitor an away line. A small relief model stood there for a day, retired
+// or down): leaving a busy qwen4 at 30 s would send the question to the cloud
+// for nothing. A small local relief model stood there for a day, retired
 // on 2026-12-23 to leave its card to the voice models.
 const LOCAL_TIMEOUT_MS = 60_000;
 // How long a model has to say it is THERE (Ludo, 2026-12-23: no visitor waits
 // on a model that is not on the network). Asked with a request of its own, an
 // empty one: llama-server refuses it with a 400 in 13 ms, before any slot or
 // any reading, and a loading one says 503. No such word within this delay
-// means "not available", and the visitor gets Bob's away line at once.
+// means "not available", and the cloud relief is asked at once.
 //
 // It was read off the question's own response headers, which llama-server does
 // send before reading (0.1 s measured on bob). They did not reach the Worker
 // in that time: every question that took more than 3 s to read was cut at
 // 3.1 s, and the visitor was sent away with qwen4 in perfect health.
 const ANSWERING_MS = 3_000;
-// After qwen4 is found absent, go straight to an away line for this
+// After qwen4 is found absent, go straight to the cloud relief for this
 // long instead of making each visitor find out again. Kept in the isolate's
 // memory: it is a courtesy, not a state to coordinate, and a fresh isolate
 // simply asks qwen4 once. Only for an absent one: a slow answer or an error
@@ -336,6 +338,23 @@ const AWAY = {
     "The cards are taken, I answer with no brain for a couple of minutes. Come back in a bit for a real answer. Until then:",
   ],
 };
+// The cloud relief. Same hostname, a path the tunnel hands to LiteLLM in the
+// cluster (k3s-iac litellm/), which holds the OpenRouter key and pins the
+// provider; the model is in the path. Its own entry there, so that a failure
+// here never puts the house's own Haiku on hold.
+const CLOUD_URL = "https://ollama.tptpt.net/engines/haiku-site/chat/completions";
+const CLOUD_MODEL = "Claude Haiku 5.5";
+const CLOUD_TIMEOUT_MS = 20_000;
+// Calls, retries included, at about 0.0025 USD each (measured on 2026-12-23,
+// 24k tokens of prompt): under 1 USD a day at worst.
+const CLOUD_PER_DAY = 300;
+const cloudDayKey = () => `cloud:${new Date().toISOString().slice(0, 10)}`;
+// Shown above the answer by the page (localNote), never read by a model.
+const CLOUD_NOTE = {
+  fr: "Le modèle du labo est parti : c'est Claude Haiku 5.5, d'Anthropic, dans le nuage, qui répond.",
+  en: "The lab's model is away: Claude Haiku 5.5, by Anthropic, in the cloud, is answering.",
+};
+
 /** "I am away" and one published line, or null when the site published none. */
 function awayQuip(g, english, choose = pick) {
   const pool = g && (english ? g.quipsEn : g.quips);
@@ -1353,7 +1372,7 @@ function terminalLinks(reply, g) {
   return links;
 }
 
-function buildSystem(g) {
+function buildSystem(g, cloud = false) {
   const term = terminalOf(g);
   return (
     // Who Bob is comes from the SITE now, not from here. src/data/bob-persona.md
@@ -1396,7 +1415,11 @@ function buildSystem(g) {
     (g.site ? `=== LE SITE LUI-MÊME ===\n`
             + `Comment ce site et toi vous marchez. Sers-t'en quand on te demande ça, et seulement là : ce sont des réponses à « comment », jamais à « qui ». Tu ne récites pas de la plomberie en te présentant, et tu ne nommes pas les chemins internes du site à quelqu'un qui ne les a pas demandés.\n`
             + `${g.site}\n`
-            + `Le modèle qui répond en ce moment, c'est ${LOCAL_MODEL}, servi par llama.cpp sur trois cartes graphiques du parc. Les articles signés Bob, eux, sont écrits avec ${WRITING_MODELS} — ce n'est pas le même cerveau, pis c'est pas grave.\n\n`
+            + (cloud
+              // Said last, and as an exception: the site's own lines above
+              // describe the usual state, where nothing leaves the lab.
+              ? `EXCEPTION EN CE MOMENT, qui l'emporte sur ce qui précède : ${LOCAL_MODEL}, le modèle du labo, ne répond pas. C'est ${CLOUD_MODEL}, d'Anthropic, un modèle infonuagique, qui répond à sa place, par OpenRouter. Cette conversation-ci sort donc du labo, et tu le dis si on te demande où tu roules, quel modèle tu es ou qui voit la conversation. Les articles signés Bob, eux, sont écrits avec ${WRITING_MODELS}.\n\n`
+              : `Le modèle qui répond en ce moment, c'est ${LOCAL_MODEL}, servi par llama.cpp sur trois cartes graphiques du parc. Les articles signés Bob, eux, sont écrits avec ${WRITING_MODELS} — ce n'est pas le même cerveau, pis c'est pas grave.\n\n`)
             : "") +
     `=== PARC (instantané ${g.fleetGenerated}) ===\n` +
     `Il est assaini et n'emploie pas les mêmes noms que les articles : un nom absent d'ici peut très bien être documenté dans l'index. Cherche dans les deux avant de dire que tu ne connais pas quelque chose.\n` +
@@ -1865,6 +1888,32 @@ async function askLocal(env, grounding, messages, outer, excerpts, english, poin
   return reply;
 }
 
+/** Whether the cloud may be asked once more today. It is a bill: a store that
+ * fails means no, unlike apiBudget. Read-then-write can overshoot by a few. */
+async function cloudBudget(kv) {
+  if (!kv) return false;
+  try {
+    const key = cloudDayKey();
+    const n = Number(await kv.get(key)) || 0;
+    if (n >= CLOUD_PER_DAY) return false;
+    await kv.put(key, String(n + 1), { expirationTtl: 2 * 24 * 3600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** One answer from the cloud, or a throw. */
+async function askCloud(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing) {
+  if (!env.LITELLM_KEY) throw new Error("closed");
+  if (!(await cloudBudget(env.BOB_QUESTIONS))) throw new Error("budget");
+  const res = await fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, true);
+  if (!res.ok) throw new Error(`http ${res.status}`);
+  const reply = completionText(await res.text());
+  if (!reply) throw new Error("empty");
+  return reply;
+}
+
 /* When qwen4 did not answer a visitor, and why: read by bob, which knows
    whether qwen4 was running at that time (nixos-iac, bob-relief-watch) and
    tells Kuma. Nothing of the question or the visitor. */
@@ -1879,24 +1928,26 @@ async function recordRelief(kv, why, now = Date.now()) {
   await kv.put(RELIEF_KEY, JSON.stringify(events), { expirationTtl: RELIEF_KEEP_MS / 1000 });
 }
 
-function fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing) {
-  return fetch(LOCAL_URL, {
+function fetchModel(env, grounding, messages, signal, excerpts, english, pointer, strictLanguage, shell, page, pageBody, closing, cloud = false) {
+  return fetch(cloud ? CLOUD_URL : LOCAL_URL, {
     method: "POST",
     signal,
     headers: {
       "content-type": "application/json",
       "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID ?? "",
       "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET ?? "",
+      ...(cloud ? { authorization: `Bearer ${env.LITELLM_KEY}` } : {}),
     },
     body: JSON.stringify({
-      model: LOCAL_MODEL,
+      // The cloud's model is in its path.
+      ...(cloud ? {} : { model: LOCAL_MODEL }),
       // Streamed so that the connection is not silent while the answer is
       // written; the visitor still gets it whole.
       stream: true,
       reasoning_effort: "none",
       max_tokens: MAX_TOKENS,
       messages: [
-        { role: "system", content: buildSystem(grounding) },
+        { role: "system", content: buildSystem(grounding, cloud) },
         ...messages.map((m, i) => {
           const content = String(m.content).slice(0, MAX_INPUT_CHARS);
           if (i !== messages.length - 1) {
@@ -1932,7 +1983,7 @@ function fetchModel(env, grounding, messages, signal, excerpts, english, pointer
 // Named exports exist only so this file can be imported and unit-tested from
 // node; the Worker itself uses the default export. They lived beside signedFetch
 // and went out with it when Bedrock was removed.
-export { askLocal, reliefEvents, recordRelief, completionText, localAvailable, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
+export { askCloud, cloudBudget, askLocal, reliefEvents, recordRelief, completionText, localAvailable, figuresDirective, benchRows, benchFacts, unsupportedFigures, cleanSuggestion, storeSuggestion, listSuggestions, awayQuip, pageContext, pageText, pageBlock, terminalContext, terminalBlock, lastTurnContent, apiOpen, apiMessages, apiContent, apiCompletion, apiStreamBody, terminalLinks, extractLinks, repliedInEnglish, looksEnglish, questionLanguage, languageDirective, groundingDirective, buildSystem, normalizeQuestion, foldQuestion, retrieve };
 
 /* ------------------------------------------------- the public API --- */
 
@@ -2113,11 +2164,13 @@ async function serveChat(request, env, ctx, opts = {}) {
         ok: true,
         // Bumped by hand when this file changes, so a probe can tell which
         // build is actually live rather than guessing from a deploy log.
-        version: 40,
+        version: 41,
         // Kuma 66 keys off this. It is the one credential left that can take
         // Bob off the air without the Worker itself failing.
         hasLocalCreds: Boolean(env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET),
         model: LOCAL_MODEL,
+        // Whether the cloud relief has its key.
+        cloud: Boolean(env.LITELLM_KEY),
         // "closed", "dev" or "all": whether the OpenAI-shaped door is open.
         api: env.API_OPEN === "all" || env.API_OPEN === "dev" ? env.API_OPEN : "closed",
       });
@@ -2237,9 +2290,8 @@ async function serveChat(request, env, ctx, opts = {}) {
     // a homelab blog whose bot answers from someone else's data centre was
     // always a little beside the point. The quips stay as the safety net.
     //
-    // The trade is availability: with Bedrock gone there is no cloud tier to
-    // catch a lab outage, so `bob` being down means canned quips rather than a
-    // weaker answer. That is a deliberate choice, not an oversight.
+    // The cloud came back on 2026-12-23, behind it and only for its absences:
+    // see « the cloud relief » below.
 
     // The grounding is what makes him worth asking. Without it, no tier is.
     let grounding;
@@ -2357,7 +2409,7 @@ async function serveChat(request, env, ctx, opts = {}) {
           facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
         });
       } catch (e) {
-        // qwen4 is absent: away lines for the next minute.
+        // qwen4 is absent: not asked again for a minute.
         const why = ["absent", "slow"].includes(e?.message) ? e.message : "error";
         localAvailable(Date.now(), why);
         if (env.BOB_QUESTIONS) ctx.waitUntil(recordRelief(env.BOB_QUESTIONS, why).catch(() => {}));
@@ -2366,9 +2418,50 @@ async function serveChat(request, env, ctx, opts = {}) {
       }
     }
 
+    // --- the cloud relief ---------------------------------------------------
+    //
+    // One retry at most, for the language or for a figure it could not have
+    // read; a figure it still invents sends the visitor to the quips, because a
+    // joke is better than a wrong number.
+    if (env.LITELLM_KEY) {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), CLOUD_TIMEOUT_MS);
+      try {
+        const readable = [buildSystem(grounding, true), excerpts ?? "", shell, pageBody, ...messages.map((m) => String(m.content))].join("\n");
+        const ask = (strict, closing) =>
+          askCloud(env, grounding, messages, c.signal, excerpts, english, pointer, strict, shell, page, pageBody, closing);
+        let reply = await ask(false);
+        const got = languageOf(reply);
+        const wrongLanguage = Boolean(got && got !== (english ? "en" : "fr"));
+        let bad = unsupportedFigures(reply, readable);
+        if (wrongLanguage || bad.length) {
+          const first = reply;
+          // Without a second answer, the first stands if only its language was off.
+          reply = await ask(wrongLanguage, bad.length ? figuresDirective(english, bad) : undefined).catch(() => first);
+          bad = unsupportedFigures(reply, readable);
+        }
+        if (!bad.length) {
+          const facts = benchFacts(reply, grounding);
+          return json({
+            reply,
+            source: "cloud",
+            localNote: english ? CLOUD_NOTE.en : CLOUD_NOTE.fr,
+            fallback: true,
+            retrieved: excerpts ? true : undefined,
+            links: extractLinks(reply, grounding),
+            facts: facts.length ? { fields: grounding.benchFields, models: facts } : undefined,
+          });
+        }
+      } catch {
+        // fall through to the quips
+      } finally {
+        clearTimeout(t);
+      }
+    }
+
     // --- the safety net ----------------------------------------------------
     //
-    // qwen4 did not answer. Most evenings qwen4's silence is the bench: it takes the
+    // Neither model answered. Most evenings qwen4's silence is the bench: it takes the
     // cards for a run and qwen4 is stopped for the length of it. Bob says he is
     // away and tells one of his own lines, published by the site (bob-humor.ts)
     // so they are edited there, not here. No lines published: the old shrug.
