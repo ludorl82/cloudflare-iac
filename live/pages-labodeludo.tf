@@ -62,7 +62,7 @@ resource "cloudflare_workers_script" "labodeludo_live" {
 # The trailing * is for the query string. Cloudflare matches a route against
 # the whole URL, so without it `resultats.json?v=123` skips the Worker and goes
 # to the origin (seen 2026-12-16). The two writers read their file back with
-# exactly that kind of address. The Worker itself only answers the two exact
+# exactly that kind of address. The Worker itself only answers its exact
 # paths; anything else the * lets in goes on to the origin. Routes sit in front
 # of the origin whatever it is (S3 or Pages), which is how bob-chat already
 # serves both sites.
@@ -75,6 +75,13 @@ resource "cloudflare_workers_script" "labodeludo_live" {
 resource "cloudflare_workers_route" "labodeludo_live_banc" {
   zone_id = local.labodeludo_dev_zone_id
   pattern = "labodeludo.dev/banc/resultats.json*"
+  script  = cloudflare_workers_script.labodeludo_live.script_name
+}
+
+# The speech bench's file (k3s-iac banc-modeles/veille_voix.py), 2026-12-25.
+resource "cloudflare_workers_route" "labodeludo_live_banc_voix" {
+  zone_id = local.labodeludo_dev_zone_id
+  pattern = "labodeludo.dev/banc/voix.json*"
   script  = cloudflare_workers_script.labodeludo_live.script_name
 }
 
