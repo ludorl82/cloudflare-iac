@@ -26,9 +26,9 @@ globalThis.fetch = async (req) => {
   return new Response("origin", { status: 200, headers: { "X-From": "origin" } });
 };
 const req = (path, init) => new Request(`https://labodeludo.dev${path}`, init);
-const both = { "banc/resultats.json": BODY, "console/instantane.json": BODY };
+const both = { "banc/resultats.json": BODY, "banc/voix.json": BODY, "console/instantane.json": BODY };
 
-// 1. Both paths are served from R2, as JSON, cacheable five minutes.
+// 1. Every path is served from R2, as JSON, cacheable five minutes.
 for (const path of Object.keys(KEYS)) {
   const res = await worker.fetch(req(path), { LIVE: bucket(both) });
   assert.equal(res.status, 200, path);

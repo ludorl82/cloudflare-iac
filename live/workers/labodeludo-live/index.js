@@ -1,17 +1,19 @@
 /**
- * labodeludo-live — the two files the lab drops next to labodeludo.dev at
- * night, served from R2.
+ * labodeludo-live — the files the lab drops next to labodeludo.dev on its
+ * own schedules, served from R2.
  *
  *   /banc/resultats.json      the model bench's public results (k3s-iac,
  *                             banc-modeles/veille.py)
+ *   /banc/voix.json           the speech bench's public results (k3s-iac,
+ *                             banc-modeles/veille_voix.py)
  *   /console/instantane.json  the console snapshot (nixos-iac,
  *                             scripts/console-snapshot.sh)
  *
  * Neither is in the site's repository: each is written on its own schedule,
  * straight to where the site is served from. That worked while production was
  * an S3 bucket. Cloudflare Pages publishes a whole snapshot per deploy and has
- * no "drop one file beside it", so the two files live in an R2 bucket and this
- * Worker answers their two paths. The public addresses do not change.
+ * no "drop one file beside it", so the files live in an R2 bucket and this
+ * Worker answers their paths. The public addresses do not change.
  *
  * WHEN THE OBJECT IS NOT IN R2, the request goes on to the origin untouched.
  * That is what makes the move safe to do in steps: the routes can exist before
@@ -26,6 +28,7 @@
 // is reachable through this Worker.
 export const KEYS = {
   "/banc/resultats.json": "banc/resultats.json",
+  "/banc/voix.json": "banc/voix.json",
   "/console/instantane.json": "console/instantane.json",
 };
 
