@@ -63,7 +63,7 @@
     {
       "from": "dns:cerveau.tptpt.net",
       "kind": "routes-to",
-      "to": "external:ollama"
+      "to": "external:cerveau"
     },
     {
       "from": "dns:hockey.tptpt.net",
@@ -277,9 +277,9 @@
       "source": "live/tunnels.tf"
     },
     {
-      "id": "external:ollama",
+      "id": "external:cerveau",
       "kind": "external",
-      "label": "ollama",
+      "label": "cerveau",
       "layer": "external",
       "meta": {
         "origin": "http://172.16.10.129:11434"
