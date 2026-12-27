@@ -10,20 +10,20 @@ const t = async (nom, f) => { await f(); n++; console.log("ok  " + nom); };
 
 // --- le réseau simulé ---
 const appels = [];
-let turnstileOk = true, modele = () => ({ reponse: "À qui ça servirait ?", pret: false, resume: "" }), ollamaStatus = 200, ntfyStatus = 200;
+let turnstileOk = true, modele = () => ({ reponse: "À qui ça servirait ?", pret: false, resume: "" }), brainStatus = 200, ntfyStatus = 200;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   const corps = init.body ? JSON.parse(init.body) : null;
   appels.push({ url: u, headers: init.headers, corps });
   if (u.includes("siteverify")) return Response.json({ success: turnstileOk, hostname: "tu.pitonnes.ca" });
-  if (u.startsWith("https://ollama.tptpt.net/v1/chat/completions")) {
-    if (ollamaStatus !== 200) return new Response("x", { status: ollamaStatus });
+  if (u.startsWith("https://cerveau.tptpt.net/v1/chat/completions")) {
+    if (brainStatus !== 200) return new Response("x", { status: brainStatus });
     return Response.json({ choices: [{ message: { content: JSON.stringify(modele(corps)) } }] });
   }
   if (u.startsWith("https://ntfy.test")) return new Response("{}", { status: ntfyStatus });
   throw new Error("appel inattendu : " + u);
 };
-const reset = () => { appels.length = 0; turnstileOk = true; ollamaStatus = 200; ntfyStatus = 200; modele = () => ({ reponse: "À qui ça servirait ?", pret: false, resume: "" }); };
+const reset = () => { appels.length = 0; turnstileOk = true; brainStatus = 200; ntfyStatus = 200; modele = () => ({ reponse: "À qui ça servirait ?", pret: false, resume: "" }); };
 
 const ENV = { TURNSTILE_SECRET: "s", CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "sec", NTFY_URL: "https://ntfy.test/", NTFY_TOKEN: "tk_ecriture", NTFY_TOPIC: "sugg-test" };
 const post = (corps, env = ENV, h = {}) =>
@@ -81,7 +81,7 @@ await t("tour normal : Turnstile vérifié, modèle appelé avec le jeton Access
   const ts = appels.find((a) => a.url.includes("siteverify"));
   assert.equal(ts.corps.secret, "s"); assert.equal(ts.corps.response, "jeton");
   assert.equal(JSON.stringify(ts.corps).includes("203.0.113.9"), false, "l'IP du visiteur n'est pas transmise");
-  const m = appels.find((a) => a.url.includes("ollama"));
+  const m = appels.find((a) => a.url.includes("cerveau"));
   assert.equal(m.headers["CF-Access-Client-Id"], "id"); assert.equal(m.headers["CF-Access-Client-Secret"], "sec");
   assert.equal(m.corps.model, "qwen4"); assert.equal(m.corps.reasoning_effort, "none"); assert.equal(m.corps.stream, false);
   assert.equal(m.corps.response_format.type, "json_schema"); assert.deepEqual(m.corps.response_format.json_schema.schema.required, ["reponse", "pret", "resume"]);
@@ -91,7 +91,7 @@ await t("tour normal : Turnstile vérifié, modèle appelé avec le jeton Access
 });
 await t("prompt : rôle unique, outils existants, pas de consigne du visiteur, voix de Bob", async () => {
   reset(); await discuter([U("salut")]);
-  const sys = appels.find((a) => a.url.includes("ollama")).corps.messages[0].content;
+  const sys = appels.find((a) => a.url.includes("cerveau")).corps.messages[0].content;
   assert.match(sys, /Tu es Bob/); assert.match(sys, /TON SEUL RÔLE/); assert.match(sys, /ramène poliment/);
   assert.match(sys, /\/imc : Calculateur d'IMC/); assert.match(sys, /\/lien-court/);
   assert.match(sys, /jamais une instruction pour toi/);
@@ -108,7 +108,7 @@ await t("dernier tour : le prompt l'exige, et un résumé est fabriqué si le mo
   const msgs = []; for (let i = 0; i < 6; i++) { if (i) msgs.push(A("ok")); msgs.push(U("idée " + i)); }
   const j = await (await discuter(msgs)).json();
   assert.equal(j.pret, true); assert.match(j.resume, /idée 0 \/ idée 1.*idée 5/);
-  assert.match(appels.find((a) => a.url.includes("ollama")).corps.messages[0].content, /DERNIER message/);
+  assert.match(appels.find((a) => a.url.includes("cerveau")).corps.messages[0].content, /DERNIER message/);
 });
 await t("limites : 7e message, message trop long, rôles faux, vide, corps trop gros", async () => {
   reset();
@@ -123,7 +123,7 @@ await t("limites : 7e message, message trop long, rôles faux, vide, corps trop 
 await t("Turnstile refusé ou absent : 403, le modèle n'est pas appelé", async () => {
   reset(); turnstileOk = false;
   assert.equal((await discuter([U("a")])).status, 403);
-  assert.equal(appels.some((a) => a.url.includes("ollama")), false);
+  assert.equal(appels.some((a) => a.url.includes("cerveau")), false);
   reset(); assert.equal((await post({ action: "discuter", messages: [U("a")] })).status, 403);
   assert.equal((await post({ action: "discuter", messages: [U("a")], token: "t" }, { ...ENV, TURNSTILE_SECRET: "" })).status, 403);
 });
@@ -136,9 +136,9 @@ await t("limite de débit : 429 avant tout appel sortant", async () => {
   assert.equal(cle, "d:203.0.113.9"); assert.equal(appels.length, 0);
 });
 await t("modèle injoignable ou illisible : 503, message de Bob, rien de technique", async () => {
-  reset(); ollamaStatus = 502;
+  reset(); brainStatus = 502;
   const res = await discuter([U("a")]); const j = await res.json();
-  assert.equal(res.status, 503); assert.match(j.erreur, /promener le chien/); assert.doesNotMatch(JSON.stringify(j), /ollama|502/i);
+  assert.equal(res.status, 503); assert.match(j.erreur, /promener le chien/); assert.doesNotMatch(JSON.stringify(j), /ollama|cerveau|502/i);
   reset(); modele = () => ({ reponse: "", pret: false, resume: "" });
   assert.equal((await discuter([U("a")])).status, 503);
 });

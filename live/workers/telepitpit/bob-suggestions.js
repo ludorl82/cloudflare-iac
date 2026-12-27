@@ -12,7 +12,7 @@
  * poliment à la suggestion, et la conversation est courte (SUGG_TOURS_MAX tours, SUGG_MSG_MAX caractères).
  *
  * Le cerveau : le MÊME modèle que Bob sur labodeludo.dev (qwen4, Ollama sur bob), joint comme le
- * fait le Worker bob-chat : https://ollama.tptpt.net/v1/chat/completions, derrière un jeton de service
+ * fait le Worker bob-chat : https://cerveau.tptpt.net/v1/chat/completions, derrière un jeton de service
  * Cloudflare Access (CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET, posés à la main) et la règle WAF qui
  * n'autorise que les routes d'inférence. Aucun nouveau fournisseur. La route OpenAI (/v1) depuis le
  * 2026-12-10 : c'est la seule que parlent à la fois Ollama et llama-server, pour que bob change de moteur
@@ -31,7 +31,7 @@
  * l'appel, la page y est ajoutée par pages.js) : voir workers-telepitpit.tf.
  */
 const SUGG_TURNSTILE_SITEKEY = "A_REMPLACER_PAR_LA_CLE_DU_WIDGET";
-const SUGG_URL_MODELE = "https://ollama.tptpt.net/v1/chat/completions";
+const SUGG_URL_MODELE = "https://cerveau.tptpt.net/v1/chat/completions";
 const SUGG_MODELE = "qwen4"; // le même que bob-chat (live/workers/bob-chat/index.js, LOCAL_MODEL)
 const SUGG_DELAI_MODELE_MS = 90_000;
 const SUGG_TOURS_MAX = 6; // messages du visiteur, au total
