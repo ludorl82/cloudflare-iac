@@ -120,29 +120,18 @@ resource "cloudflare_ruleset" "tptpt_net_firewall" {
       expression = "(http.host eq \"plex.tptpt.net\" or http.host eq \"ntfy.tptpt.net\") and ip.src.country ne \"CA\" and not (http.host eq \"ntfy.tptpt.net\" and http.request.method eq \"POST\" and starts_with(http.request.uri.path, \"/bga-\")) and not (http.host eq \"ntfy.tptpt.net\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/\")"
       ref        = "fac2b5ce009b485da1efcf0733352b85"
     },
-    # The same rule covers both names of Bob's brains while ollama.tptpt.net is
-    # replaced by cerveau.tptpt.net (access-cerveau.tf).
-    #
-    # ollama.tptpt.net fronts a raw Ollama server on bob, and that API is not
-    # read-only — /api/pull, /api/create and /api/delete all live there. Access
-    # gates the host, but this blocks everything except the method+paths the
-    # Workers use, so a leaked service token buys an attacker inference and
-    # nothing else. Two independent gates on purpose: Access is the
-    # authentication, this is the authorization.
-    #
-    # The OpenAI routes /v1/chat/completions and /v1/embeddings ONLY since
-    # 2026-12-10: bob runs llama-server now (nixos-iac#393), which speaks only
-    # /v1, and the embeddings go to bge-m3 on vega. Ollama's /api/chat and
-    # /api/embed, kept open for the transition, are closed again (nothing
-    # behind this name answers them any more). /engines/haiku-site/chat/completions
-    # since 2026-12-23: the chat's cloud relief, by LiteLLM (tunnels.tf).
+    # cerveau.tptpt.net fronts the model servers: llama-server on bob, bge-m3
+    # and one LiteLLM route (tunnels.tf). Access gates the host, but this blocks
+    # everything except the method+paths the Workers use, so a leaked service
+    # token buys an attacker inference and nothing else. Two independent gates
+    # on purpose: Access is the authentication, this is the authorization.
     {
       action = "block"
       action_parameters = {
       }
-      description = "cerveau.tptpt.net and ollama.tptpt.net: allow only POST /v1/chat/completions, /v1/embeddings, /engines/haiku-site/chat/completions"
+      description = "cerveau.tptpt.net: allow only POST /v1/chat/completions, /v1/embeddings, /engines/haiku-site/chat/completions"
       enabled     = true
-      expression  = "http.host in {\"cerveau.tptpt.net\" \"ollama.tptpt.net\"} and not (http.request.method eq \"POST\" and (http.request.uri.path eq \"/v1/chat/completions\" or http.request.uri.path eq \"/v1/embeddings\" or http.request.uri.path eq \"/engines/haiku-site/chat/completions\"))"
+      expression  = "http.host eq \"cerveau.tptpt.net\" and not (http.request.method eq \"POST\" and (http.request.uri.path eq \"/v1/chat/completions\" or http.request.uri.path eq \"/v1/embeddings\" or http.request.uri.path eq \"/engines/haiku-site/chat/completions\"))"
     },
   ]
   zone_id = "ac2b2755b8dafa75877f34dd6d678fbb"
