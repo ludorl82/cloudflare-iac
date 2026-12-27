@@ -56,16 +56,6 @@
       "to": "tunnel:k3s"
     },
     {
-      "from": "dns:ollama.tptpt.net",
-      "kind": "routes-to",
-      "to": "tunnel:k3s"
-    },
-    {
-      "from": "dns:ollama.tptpt.net",
-      "kind": "routes-to",
-      "to": "external:ollama"
-    },
-    {
       "from": "dns:cerveau.tptpt.net",
       "kind": "routes-to",
       "to": "tunnel:k3s"
@@ -277,9 +267,9 @@
       "source": "live/tunnels.tf"
     },
     {
-      "id": "dns:ollama.tptpt.net",
+      "id": "dns:cerveau.tptpt.net",
       "kind": "dns",
-      "label": "ollama.tptpt.net",
+      "label": "cerveau.tptpt.net",
       "layer": "edge",
       "meta": {
         "origin": "http://172.16.10.129:11434"
@@ -291,16 +281,6 @@
       "kind": "external",
       "label": "ollama",
       "layer": "external",
-      "meta": {
-        "origin": "http://172.16.10.129:11434"
-      },
-      "source": "live/tunnels.tf"
-    },
-    {
-      "id": "dns:cerveau.tptpt.net",
-      "kind": "dns",
-      "label": "cerveau.tptpt.net",
-      "layer": "edge",
       "meta": {
         "origin": "http://172.16.10.129:11434"
       },

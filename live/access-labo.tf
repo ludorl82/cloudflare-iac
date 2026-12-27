@@ -4,7 +4,7 @@
 # Access cannot sit in front of the MCP endpoint itself: the Claude app wants
 # OAuth 2.1 with dynamic client registration and PKCE, and fails against an
 # Access login. So the server is its own OAuth authorization server, and
-# Access is split the same way as ollama.tptpt.net (access-ollama.tf):
+# Access is split the same way as cerveau.tptpt.net (access-cerveau.tf):
 #
 #   1. the whole host, on Ludo's OTP policy — every path not opened below is
 #      closed, including /authorize, the one page a human sees. The server

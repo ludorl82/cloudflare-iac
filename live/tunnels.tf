@@ -97,56 +97,30 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "k3s" {
         hostname = "kuma.tptpt.net"
         service  = "http://uptime-kuma.kuma.svc.cluster.local:80"
       },
-      # The Access apps and the WAF rule that gate this hostname were applied
-      # FIRST, in a separate change: creating the name before the gate would
-      # have put an unauthenticated Ollama on the internet, and that API carries
-      # /api/pull, /api/create and /api/delete.
-      # The embeddings go to bge-m3 on vega's RTX 3050 (k3s-iac bge-m3/,
-      # llama-server) since 2026-12-10: qwen4 at 256k takes all three of bob's
-      # 3060s and bge-m3 no longer fits beside it. Same GGUF as Ollama's, so the
-      # site's index stays valid. (An earlier /api/embed path rule, to a pod on
-      # bob's third card, was removed 2026-09-15.)
+      # cerveau.tptpt.net, Bob's brains. The Access apps and the WAF rule that
+      # gate the name come first (access-cerveau.tf, depends_on below).
       #
-      # The path rule sits BEFORE the catch-all: the tunnel takes the first
-      # matching rule, so a path rule placed after it is never reached. And it
-      # routes by PATH rather than by a new hostname — same name means the same
-      # Access applications and the same WAF rule, while a second hostname is a
-      # second public surface to gate, and gating is the part that gets
-      # forgotten.
+      # The embeddings go to bge-m3 (k3s-iac bge-m3/, llama-server): same GGUF
+      # as the one the site's index was built with. The path rules sit BEFORE
+      # the catch-all: the tunnel takes the first matching rule. And they route
+      # by PATH rather than by a hostname each — one name means one set of
+      # Access applications and one WAF rule.
       {
-        hostname = "ollama.tptpt.net"
+        hostname = "cerveau.tptpt.net"
         path     = "^/v1/embeddings$"
         service  = "http://bge-m3.bge-m3.svc.cluster.local:80"
       },
       # The chat's cloud relief: LiteLLM (k3s-iac litellm/), one model only, the
-      # one in the path. Its own key is asked on top of Access. By PATH on the
-      # same name, for the reason given above.
-      {
-        hostname = "ollama.tptpt.net"
-        path     = "^/engines/haiku-site/chat/completions$"
-        service  = "http://litellm.litellm.svc.cluster.local:4000"
-      },
-      #
-      # Everything on this hostname is the host's Ollama, dialled straight
-      # at its LAN address like the router and automatron — it is not a cluster
-      # workload and has no IngressRoute. Plain HTTP, so no origin_request
-      # block. Serves the chat model for labodeludo.dev's widget.
-      {
-        hostname = "ollama.tptpt.net"
-        service  = "http://172.16.10.129:11434"
-      },
-      # cerveau.tptpt.net: the same three rules under the name that replaces
-      # ollama.tptpt.net. Both answer until the old one is removed.
-      {
-        hostname = "cerveau.tptpt.net"
-        path     = "^/v1/embeddings$"
-        service  = "http://bge-m3.bge-m3.svc.cluster.local:80"
-      },
+      # one in the path. Its own key is asked on top of Access.
       {
         hostname = "cerveau.tptpt.net"
         path     = "^/engines/haiku-site/chat/completions$"
         service  = "http://litellm.litellm.svc.cluster.local:4000"
       },
+      # Everything else on the name is bob's llama-server (qwen4), dialled
+      # straight at its LAN address like the router and automatron — it is not
+      # a cluster workload and has no IngressRoute. Plain HTTP, so no
+      # origin_request block.
       {
         hostname = "cerveau.tptpt.net"
         service  = "http://172.16.10.129:11434"

@@ -25,7 +25,6 @@ locals {
     labo      = local.tunnel_k3s
     meteo     = local.tunnel_k3s
     ntfy      = local.tunnel_k3s
-    ollama    = local.tunnel_k3s
     plex      = local.tunnel_k3s
     transport = local.tunnel_k3s
     unifi     = local.tunnel_k3s

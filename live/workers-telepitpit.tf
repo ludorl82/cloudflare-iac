@@ -18,8 +18,8 @@
 # à préciser l'idée d'un outil, puis envoie un résumé à Ludo dans ntfy. Rien n'est gardé côté serveur.
 # Secrets du Worker, posés À LA MAIN (jamais dans git ni dans l'état tofu ; `keep_bindings` les préserve
 # d'un apply à l'autre, un upload REMPLACE tout le reste des liaisons) :
-#   CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET   le jeton de service Access « bob-chat service token (ollama) »
-#                      (access-ollama.tf), le MÊME que celui du Worker bob-chat : il ouvre POST /v1/chat/completions de
+#   CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET   le jeton de service Access « bob-chat service token (cerveau) »
+#                      (access-cerveau.tf), le MÊME que celui du Worker bob-chat : il ouvre POST /v1/chat/completions de
 #                      cerveau.tptpt.net, le cerveau de Bob (qwen4 sur bob). Rien d'autre.
 #   NTFY_URL           racine du serveur ntfy : https://ntfy.tptpt.net (POST / hors Canada : exception de rulesets.tf)
 #   NTFY_TOKEN         jeton ntfy en ÉCRITURE SEULE sur le sujet des suggestions (pas celui de lyn : un jeton par usage)

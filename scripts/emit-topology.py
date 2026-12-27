@@ -81,7 +81,7 @@ sources = {h: "live/terraform.tfvars.example" for h, _, _ in example_pairs}
 for host, between, service in pairs + example_pairs:
     src = sources.get(host, "live/tunnels.tf")
     # a PATH rule splits one hostname already listed by its catch-all rule
-    # (ollama.tptpt.net /v1/embeddings -> bge-m3 on vega, 2026-12-10): it adds
+    # (cerveau.tptpt.net /v1/embeddings -> bge-m3): it adds
     # no public name, and letting it through would duplicate the edge and pin
     # the hostname's origin to the path's in-cluster service
     if re.search(r'\bpath\s*=', between):
