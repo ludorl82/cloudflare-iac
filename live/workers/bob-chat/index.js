@@ -59,7 +59,7 @@ const RETRIEVAL_TIMEOUT_MS = 3_000;
 // The OpenAI-compatible route since 2026-12-10, not Ollama's /api/chat: it is
 // the one API both Ollama and llama.cpp's llama-server speak, so bob can move
 // from Ollama to llama.cpp (qwen4 at 256k) without touching this Worker again.
-const LOCAL_URL = "https://ollama.tptpt.net/v1/chat/completions";
+const LOCAL_URL = "https://cerveau.tptpt.net/v1/chat/completions";
 // qwen38-27b since 2026-09-26 — Qwen3.8-27B, DENSE, Unsloth's UD-Q4_K_XL GGUF
 // (17.6 GB), imported locally (see hosts/bob in nixos-iac). Ludo's call, for
 // good, for every caller of bob's Ollama: this chat, Home Assistant's voice
@@ -342,7 +342,7 @@ const AWAY = {
 // cluster (k3s-iac litellm/), which holds the OpenRouter key and pins the
 // provider; the model is in the path. Its own entry there, so that a failure
 // here never puts the house's own Haiku on hold.
-const CLOUD_URL = "https://ollama.tptpt.net/engines/haiku-site/chat/completions";
+const CLOUD_URL = "https://cerveau.tptpt.net/engines/haiku-site/chat/completions";
 const CLOUD_MODEL = "Claude Haiku 5.5";
 const CLOUD_TIMEOUT_MS = 20_000;
 // Calls, retries included, at about 0.0025 USD each (measured on 2026-12-23,
@@ -537,7 +537,7 @@ const VECTORS_PATH = "/bob-vectors.json";
 //  Since 2026-12-10 the OpenAI route, and the cloudflared ingress sends this
 //  one PATH to bge-m3 on vega (k3s-iac bge-m3/, llama-server) rather than to
 //  bob: same GGUF as Ollama's, vectors measured identical (cosine >= 0.99997).
-const EMBED_URL = "https://ollama.tptpt.net/v1/embeddings";
+const EMBED_URL = "https://cerveau.tptpt.net/v1/embeddings";
 const EMBED_MODEL = "bge-m3";
 /** Five excerpts is ~6000 characters, about 2300 tokens on top of a ~7300-token
  *  prompt — measured at 9,737 total in production, comfortable inside num_ctx. */
