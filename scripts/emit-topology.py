@@ -99,6 +99,10 @@ for host, between, service in pairs + example_pairs:
             and ".svc.cluster.local" not in service \
             and service != "http_status:404":
         name = host.split(".")[0]
+        # cerveau.tptpt.net reaches the service that has always been drawn as
+        # `ollama` (on bob). The node id stays: the site claims it by name and
+        # its deploy fails on a node it does not know.
+        name = {"cerveau": "ollama"}.get(name, name)
         add_node({"id": f"external:{name}", "kind": "external",
                   "label": name, "layer": "external",
                   "source": src,

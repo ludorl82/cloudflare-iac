@@ -120,6 +120,9 @@ resource "cloudflare_ruleset" "tptpt_net_firewall" {
       expression = "(http.host eq \"plex.tptpt.net\" or http.host eq \"ntfy.tptpt.net\") and ip.src.country ne \"CA\" and not (http.host eq \"ntfy.tptpt.net\" and http.request.method eq \"POST\" and starts_with(http.request.uri.path, \"/bga-\")) and not (http.host eq \"ntfy.tptpt.net\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/\")"
       ref        = "fac2b5ce009b485da1efcf0733352b85"
     },
+    # The same rule covers both names of Bob's brains while ollama.tptpt.net is
+    # replaced by cerveau.tptpt.net (access-cerveau.tf).
+    #
     # ollama.tptpt.net fronts a raw Ollama server on bob, and that API is not
     # read-only — /api/pull, /api/create and /api/delete all live there. Access
     # gates the host, but this blocks everything except the method+paths the
@@ -137,9 +140,9 @@ resource "cloudflare_ruleset" "tptpt_net_firewall" {
       action = "block"
       action_parameters = {
       }
-      description = "ollama.tptpt.net: allow only POST /v1/chat/completions, /v1/embeddings, /engines/haiku-site/chat/completions"
+      description = "cerveau.tptpt.net and ollama.tptpt.net: allow only POST /v1/chat/completions, /v1/embeddings, /engines/haiku-site/chat/completions"
       enabled     = true
-      expression  = "http.host eq \"ollama.tptpt.net\" and not (http.request.method eq \"POST\" and (http.request.uri.path eq \"/v1/chat/completions\" or http.request.uri.path eq \"/v1/embeddings\" or http.request.uri.path eq \"/engines/haiku-site/chat/completions\"))"
+      expression  = "http.host in {\"cerveau.tptpt.net\" \"ollama.tptpt.net\"} and not (http.request.method eq \"POST\" and (http.request.uri.path eq \"/v1/chat/completions\" or http.request.uri.path eq \"/v1/embeddings\" or http.request.uri.path eq \"/engines/haiku-site/chat/completions\"))"
     },
   ]
   zone_id = "ac2b2755b8dafa75877f34dd6d678fbb"

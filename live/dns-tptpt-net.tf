@@ -15,6 +15,7 @@ locals {
   # merged in below; they ride the same tunnel.
   tunnel_hosts = merge({
     articles  = local.tunnel_k3s
+    cerveau   = local.tunnel_k3s
     cronicle  = local.tunnel_k3s
     eveil     = local.tunnel_k3s
     frigate   = local.tunnel_k3s
@@ -40,6 +41,16 @@ resource "cloudflare_dns_record" "tunnel" {
   content = each.value
   proxied = true
   ttl     = 1
+
+  # The gates of cerveau.tptpt.net exist before the name does: one apply creates
+  # both, and nothing else would order them.
+  depends_on = [
+    cloudflare_zero_trust_access_application.cerveau_host,
+    cloudflare_zero_trust_access_application.cerveau_v1_chat,
+    cloudflare_zero_trust_access_application.cerveau_relief_chat,
+    cloudflare_zero_trust_access_application.cerveau_v1_embed,
+    cloudflare_ruleset.tptpt_net_firewall,
+  ]
 }
 
 # The bare aws node, unproxied — WireGuard endpoint and direct SSH; hex-of-

@@ -135,6 +135,22 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "k3s" {
         hostname = "ollama.tptpt.net"
         service  = "http://172.16.10.129:11434"
       },
+      # cerveau.tptpt.net: the same three rules under the name that replaces
+      # ollama.tptpt.net. Both answer until the old one is removed.
+      {
+        hostname = "cerveau.tptpt.net"
+        path     = "^/v1/embeddings$"
+        service  = "http://bge-m3.bge-m3.svc.cluster.local:80"
+      },
+      {
+        hostname = "cerveau.tptpt.net"
+        path     = "^/engines/haiku-site/chat/completions$"
+        service  = "http://litellm.litellm.svc.cluster.local:4000"
+      },
+      {
+        hostname = "cerveau.tptpt.net"
+        service  = "http://172.16.10.129:11434"
+      },
       # hockey-mcp (k3s-iac/hockey-mcp/): the lab's first MCP server, the
       # Canadiens' schedule and live score. Deliberately WITHOUT Access — the
       # data is the NHL's public API, the server is read-only and holds no
@@ -203,6 +219,15 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "k3s" {
   }
   source    = "cloudflare"
   tunnel_id = "adc38d86-5a43-4cfa-9f48-c88720be7f17"
+
+  # The gates of cerveau.tptpt.net before its ingress rules (dns-tptpt-net.tf).
+  depends_on = [
+    cloudflare_zero_trust_access_application.cerveau_host,
+    cloudflare_zero_trust_access_application.cerveau_v1_chat,
+    cloudflare_zero_trust_access_application.cerveau_relief_chat,
+    cloudflare_zero_trust_access_application.cerveau_v1_embed,
+    cloudflare_ruleset.tptpt_net_firewall,
+  ]
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared" "k3s" {
